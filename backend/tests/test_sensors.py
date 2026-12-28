@@ -267,3 +267,80 @@ def test_debug_mode_shows_detailed_logs_and_ends(client, ctx):
     assert any(r["level"] == "DEBUG" and r["message"].startswith("inside") for r in debug_logs)
     off = client.post("/api/system/debug", json={"enabled": False}).json()
     assert off["enabled"] is False
+
+
+# --- Govee Bluetooth thermometers ---------------------------------------------------------
+
+
+def test_govee_advertisement_is_decoded():
+    from smartify.hardware.govee import decode, model_of, reading_from
+
+    # 0x035E4E = 220750 -> 22.0 °C, 75.0 %; battery 100 %
+    reading = decode(bytes.fromhex("0001035e4e64"))
+    assert (reading.temperature_c, reading.humidity, reading.battery) == (22.0, 75.0, 100)
+    assert reading.fault is False
+    # bit 23 set: below zero. 0x80 | 33456 -> -3.3 °C, 45.6 %; battery 87 %
+    cold = decode(bytes.fromhex("0001") + (0x800000 | 33456).to_bytes(3, "big") + bytes([87]))
+    assert (cold.temperature_c, cold.humidity, cold.battery) == (-3.3, 45.6, 87)
+    assert decode(bytes.fromhex("0001035e4ee4")).fault is True  # bit 7 of the battery byte
+    assert decode(b"\x00\x01\x02") is None
+    assert model_of("GVH5100_1A2B") == "H5100" and model_of("SmartShunt") is None
+    # The iBeacon frame under Apple's id is skipped, whatever its length.
+    assert reading_from({0x004C: bytes(6), 0x0001: bytes.fromhex("0001035e4e64")}).battery == 100
+    assert reading_from({0x004C: bytes(6)}) is None
+
+
+def test_govee_sensor_reads_the_latest_advertisement():
+    pytest.importorskip("bleak")
+    from smartify.hardware.pi.govee import BleGoveeListener, GoveeSensor
+
+    now = [1000.0]
+    listener = BleGoveeListener(clock=lambda: now[0])
+    sensor = GoveeSensor("bed", "a4:c1:38:11:22:33", listener, clock=lambda: now[0])
+    assert "not heard" in sensor.read().error
+    data = {0x0001: bytes.fromhex("0001035e4e64")}
+    listener.heard("A4:C1:38:11:22:33", None, data, -60)  # no name yet: unknown device
+    assert not sensor.read().ok
+    listener.heard("A4:C1:38:11:22:33", "GVH5100_2233", data, -60)
+    listener.heard("A4:C1:38:11:22:33", None, data, -61)  # later packets carry no name
+    reading = sensor.read()
+    assert reading.ok and (reading.temperature_c, reading.humidity) == (22.0, 75.0)
+    assert [s.mac for s in listener.nearby()] == ["A4:C1:38:11:22:33"]
+    now[0] += 200  # silent for more than three minutes: no stale value for the rules
+    assert "no Bluetooth signal for 3 min" in sensor.read().error
+    # A saved sensor is decoded straight away, before its name is heard again.
+    fresh = BleGoveeListener(clock=lambda: now[0])
+    fresh.remember("A4:C1:38:11:22:33", "H5100")
+    fresh.heard("A4:C1:38:11:22:33", None, data, -60)
+    assert fresh.latest("a4:c1:38:11:22:33").reading.temperature_c == 22.0
+
+
+def test_add_govee_sensor_from_the_dashboard(client, ctx):
+    found = client.get("/api/sensors/bluetooth").json()
+    assert found["error"] is None and len(found["sensors"]) == 2
+    mac = found["sensors"][0]["mac"]
+    tried = client.post("/api/sensors/test", json={"kind": "govee", "config": {"mac": mac}})
+    assert tried.json()["ok"], tried.text
+    added = client.post(
+        "/api/sensors", json={"name": "bed", "kind": "govee", "config": {"mac": mac.lower()}}
+    )
+    assert added.status_code == 201, added.text
+    assert added.json()["config"] == {"mac": mac, "model": "H5100"}
+    assert added.json()["bluetooth"]["battery"] == 87
+    assert "bed" in ctx.climate.sensor_names  # live, no restart
+    assert client.get("/api/sensors").json()["restart_required"] is False
+    # Already added: no longer offered, and not accepted twice.
+    assert [s["mac"] for s in client.get("/api/sensors/bluetooth").json()["sensors"]] != [mac]
+    assert mac not in {s["mac"] for s in client.get("/api/sensors/bluetooth").json()["sensors"]}
+    again = client.post(
+        "/api/sensors", json={"name": "bed2", "kind": "govee", "config": {"mac": mac}}
+    )
+    assert again.status_code == 409
+    bad = client.post(
+        "/api/sensors", json={"name": "x", "kind": "govee", "config": {"mac": "nope"}}
+    )
+    assert bad.status_code == 422
+    for _ in range(4):
+        ctx.climate.sample()
+    diag = client.get(f"/api/sensors/{added.json()['id']}/diagnostics").json()
+    assert diag["bluetooth"]["battery"] == 87 and diag["status"]["ok"] is True

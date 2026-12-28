@@ -7,6 +7,18 @@ Each section is shown in the dashboard under Settings → Updates, so write it f
 the people using the van. A release needs a `## X.Y.Z - YYYY-MM-DD` section here
 (see docs/releasing.md).
 
+## 0.13.0 - 2026-12-28
+
+### Added
+- **Bluetooth thermometers:** the GoveeLife H5100 (and H5101 to H5108, H5110, H5174, H5177)
+  can be added under Sensors → Add sensor. No wires, no app, no gateway: the Pi listens to
+  what the sensor broadcasts. The wizard lists the sensors nearby with their temperature,
+  so you can tell them apart by warming one in your hand.
+- They work everywhere a wired sensor does: Climate page, rules, safety cutoffs, alerts.
+  If a sensor goes silent, rules that depend on it switch their relay off, like with a
+  broken wired sensor.
+- Battery level next to each Bluetooth sensor, and battery and signal hints under Diagnose.
+
 ## 0.12.2 - 2026-11-04
 
 ### Changed

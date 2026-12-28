@@ -410,11 +410,42 @@ class MockSensorFactory:
             # Probes sit in colder places: the fridge, the water tank, outside.
             offset = -14.0 if config.config.get("rom") == self.PROBES[0] else -6.0
             return _NoHumidity(MockClimateSensor(config.name, self._cabin, offset, fail_rate=0.0))
+        if config.kind == "govee":
+            offset = next((o for m, _, o in self.BLUETOOTH if m == config.config.get("mac")), -2.5)
+            return MockClimateSensor(config.name, self._cabin, offset, fail_rate=0.0)
         offset = offsets.get(config.kind, 0.0) - (6.0 if config.config.get("pin") == 17 else 0.0)
         return MockClimateSensor(config.name, self._cabin, offset)
 
     def input(self, config: Any) -> MockInput:
         return MockInput(config.name, config.kind)
+
+    BLUETOOTH = (
+        ("A4:C1:38:11:22:33", "GVH5100_2233", -2.5),
+        ("A4:C1:38:44:55:66", "GVH5100_5566", -9.0),
+    )
+
+    def bluetooth(self) -> dict[str, Any]:
+        sensors = []
+        for mac, name, offset in self.BLUETOOTH:
+            reading = MockClimateSensor("scan", self._cabin, offset, fail_rate=0.0).read()
+            sensors.append(
+                {
+                    "mac": mac,
+                    "name": name,
+                    "model": "H5100",
+                    "temperature_c": reading.temperature_c,
+                    "humidity": reading.humidity,
+                    "battery": 87,
+                    "rssi": -58 if offset > -5 else -74,
+                    "seen_at": int(time.time()),
+                }
+            )
+        return {"error": None, "sensors": sensors}
+
+    def bluetooth_state(self, mac: str) -> dict[str, Any] | None:
+        if mac not in {m for m, _, _ in self.BLUETOOTH}:
+            return None
+        return {"battery": 87, "rssi": -58, "seen_at": int(time.time())}
 
     def discover(self) -> dict[str, Any]:
         return {

@@ -8,6 +8,7 @@ export type SensorKind =
   | "bme280"
   | "sht31"
   | "aht20"
+  | "govee"
   | "gps"
   | "water_tank"
   | "door"
@@ -20,8 +21,8 @@ export interface CatalogEntry {
   name: string;
   short: string;
   category: Category;
-  /** What the dashboard field needs: a GPIO pin, an I2C address, a 1-Wire probe, a serial port, nothing. */
-  setting: "pin" | "address" | "probe" | "serial" | "none";
+  /** What the dashboard field needs: a GPIO pin, an I2C address, a 1-Wire probe, a serial port, a Bluetooth sensor found nearby, nothing. */
+  setting: "pin" | "address" | "probe" | "serial" | "bluetooth" | "none";
   addresses?: number[];
   suggestedName: string;
   wiring: string[];
@@ -116,6 +117,21 @@ export const CATALOG: CatalogEntry[] = [
     suggestedName: "cabin",
     pins: [1, 3, 5, 9],
     wiring: ["VIN → pin 1 (3.3 V)", "GND → pin 9 (ground)", "SDA → pin 3", "SCL → pin 5"],
+  },
+  {
+    kind: "govee",
+    name: "Govee Bluetooth thermometer",
+    short: "H5100 and relatives (H5101 to H5108, H5174, H5177): temperature and humidity without wires. Stick it anywhere in the van.",
+    category: "climate",
+    setting: "bluetooth",
+    suggestedName: "inside",
+    pins: [],
+    wiring: [
+      "Put the battery in (a new sensor may have a plastic tab to pull out).",
+      "Keep it next to the Pi for now; stick it in its place after it works.",
+      "No app, no pairing, no gateway: the Pi listens to what the sensor sends every few seconds.",
+    ],
+    note: "If the Govee app is open on a phone nearby, close it: while the app is connected, the sensor may stop sending. Metal (fridge, battery box) blocks most of the signal.",
   },
   {
     kind: "gps",

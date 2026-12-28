@@ -16,7 +16,13 @@ from smartify.api.deps import Ctx, User
 from smartify.errors import DeviceUnavailable
 from smartify.hardware.base import SensorConfig
 from smartify.services import diagnose
-from smartify.services.sensors import CLIMATE_KINDS, GPIO_KINDS, INPUT_KINDS, RESTART_KINDS
+from smartify.services.sensors import (
+    BLE_KINDS,
+    CLIMATE_KINDS,
+    GPIO_KINDS,
+    INPUT_KINDS,
+    RESTART_KINDS,
+)
 
 router = APIRouter(tags=["sensors"])
 log = logging.getLogger(__name__)
@@ -66,8 +72,17 @@ def _status(ctx: Ctx, sensor: SensorConfig) -> dict[str, Any]:
     return {"ok": None, "text": ""}
 
 
+def _bluetooth_state(ctx: Ctx, sensor: SensorConfig) -> dict[str, Any] | None:
+    """Battery and signal of a Bluetooth sensor (None for wired sensors)."""
+    factory = ctx.hardware.sensors
+    if sensor.kind not in BLE_KINDS or not hasattr(factory, "bluetooth_state"):
+        return None
+    return factory.bluetooth_state(sensor.config["mac"])
+
+
 def _view(ctx: Ctx, sensor: SensorConfig) -> dict[str, Any]:
     return {
+        "bluetooth": _bluetooth_state(ctx, sensor),
         "id": sensor.id,
         "name": sensor.name,
         "kind": sensor.kind,
@@ -94,6 +109,18 @@ async def discover(ctx: Ctx, _: User) -> dict:
     if ctx.hardware.sensors is None:
         raise DeviceUnavailable("sensors are not available on this Smartify")
     return await run_in_threadpool(ctx.hardware.sensors.discover)
+
+
+@router.get("/sensors/bluetooth")
+async def bluetooth(ctx: Ctx, _: User) -> dict:
+    """Bluetooth temperature sensors heard nearby, minus the ones already added."""
+    factory = ctx.hardware.sensors
+    if factory is None or not hasattr(factory, "bluetooth"):
+        raise DeviceUnavailable("Bluetooth sensors are not available on this Smartify")
+    found = await run_in_threadpool(factory.bluetooth)
+    added = {str(s.config.get("mac", "")).upper() for s in ctx.sensor_store.all()}
+    found["sensors"] = [s for s in found["sensors"] if s["mac"] not in added]
+    return found
 
 
 class SensorBody(BaseModel):
@@ -141,6 +168,8 @@ async def test_sensor(body: TestBody, ctx: Ctx, _: User) -> dict:
     if ctx.hardware.sensors is None:
         raise DeviceUnavailable("sensors are not available on this Smartify")
     config = dict(body.config)
+    if body.kind in BLE_KINDS:
+        config = ctx.sensor_store.validate("_ble_test_", body.kind, config)
     if body.kind in GPIO_KINDS:
         # Only free pins: a test on a relay's pin could switch that relay.
         config["pin"] = ctx.sensor_store.check_pin(config.get("pin"))
@@ -167,6 +196,10 @@ def diagnostics(sensor_id: str, ctx: Ctx, _: User) -> dict:
         result["hints"] = diagnose.climate_hints(
             sensor.kind, sensor.config, data["reads"], data["good"], errors
         )
+        state = _bluetooth_state(ctx, sensor)
+        if sensor.kind in BLE_KINDS:
+            result["bluetooth"] = state
+            result["hints"] = diagnose.bluetooth_hints(state, data["good"]) or result["hints"]
     elif sensor.kind in INPUT_KINDS:
         data = ctx.inputs.diagnostics(sensor.name) or {
             "reads": 0,

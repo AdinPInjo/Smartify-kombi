@@ -51,7 +51,7 @@ def build_relay_driver(settings: Settings) -> RelayDriver:
     return PinctrlRelayDriver()
 
 
-CLIMATE_KINDS = {"dht22", "dht11", "ds18b20", "bme280", "sht31", "aht20"}
+CLIMATE_KINDS = {"dht22", "dht11", "ds18b20", "bme280", "sht31", "aht20", "govee"}
 
 
 class FailedSensor:

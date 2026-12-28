@@ -22,6 +22,7 @@ interface Sensor {
   config: Record<string, unknown>;
   status: { ok: boolean | null; text: string; active?: boolean };
   needs_restart: boolean;
+  bluetooth?: { battery: number; rssi: number | null; seen_at: number } | null;
 }
 
 interface SensorsView {
@@ -36,6 +37,13 @@ interface Discovered {
   onewire: { enabled: boolean; probes: string[] };
   i2c: { enabled: boolean; addresses: number[] };
 }
+
+interface NearbyBluetooth {
+  error: string | null;
+  sensors: { mac: string; name: string | null; model: string; temperature_c: number; humidity: number; battery: number; rssi: number | null }[];
+}
+
+const signalWords = (rssi: number | null) => (rssi == null ? "" : rssi >= -65 ? "strong signal" : rssi >= -80 ? "good signal" : "weak signal");
 
 const CATEGORY_ICON: Record<Category, ReactNode> = {
   climate: <Thermometer size={18} aria-hidden="true" />,
@@ -159,7 +167,9 @@ function SensorRow({
           ? `probe ${sensor.config.rom}`
           : typeof sensor.config.device === "string"
             ? String(sensor.config.device)
-            : "";
+            : typeof sensor.config.mac === "string"
+              ? `Bluetooth ${sensor.config.mac}`
+              : "";
   const dot = sensor.status.ok === true ? "ok" : sensor.status.ok === false ? "bad" : "warn";
   return (
     <div className="row-between" style={{ gap: 10, alignItems: "flex-start" }}>
@@ -167,7 +177,10 @@ function SensorRow({
         <span className={`dot ${dot}`} style={{ marginTop: 7 }} />
         <span className="stack" style={{ gap: 2, minWidth: 0 }}>
           <strong>{sensor.name}</strong>
-          <span className="small">{sensor.status.text}</span>
+          <span className="small">
+            {sensor.status.text}
+            {sensor.bluetooth ? ` · battery ${sensor.bluetooth.battery} %` : ""}
+          </span>
           <span className="tiny faint">
             {entry?.name ?? sensor.kind}
             {where ? ` · ${where}` : ""}
@@ -359,7 +372,8 @@ function SensorWizard({ start, view, onClose }: { start: CatalogEntry | null; vi
       : step === "settings"
         ? /^[a-z0-9_]{1,24}$/.test(name) &&
           (entry?.setting !== "pin" || typeof config.pin === "number") &&
-          (entry?.setting !== "probe" || typeof config.rom === "string")
+          (entry?.setting !== "probe" || typeof config.rom === "string") &&
+          (entry?.setting !== "bluetooth" || typeof config.mac === "string")
         : true;
 
   return (
@@ -425,7 +439,9 @@ function WireStep({ entry, config, view, onPin }: { entry: CatalogEntry; config:
   return (
     <div className="stack" style={{ gap: 12 }}>
       <span className="small muted">
-        Switch the Pi off before connecting wires (sudo shutdown now, then unplug). Then connect:
+        {entry.setting === "bluetooth"
+          ? "No wires. Get the sensor ready:"
+          : "Switch the Pi off before connecting wires (sudo shutdown now, then unplug). Then connect:"}
       </span>
       <ol className="guide-list">
         {entry.wiring.map((line) => (
@@ -439,7 +455,9 @@ function WireStep({ entry, config, view, onPin }: { entry: CatalogEntry; config:
           change it.
         </span>
       )}
-      <PiHeader highlight={entry.pins} dataGpio={dataGpio} pins={view.pins} onPick={entry.setting === "pin" ? onPin : undefined} />
+      {entry.setting !== "bluetooth" && (
+        <PiHeader highlight={entry.pins} dataGpio={dataGpio} pins={view.pins} onPick={entry.setting === "pin" ? onPin : undefined} />
+      )}
       {entry.note && <span className="tiny faint">{entry.note}</span>}
     </div>
   );
@@ -465,6 +483,12 @@ function SettingsStep({
     queryFn: () => api.get<Discovered>("/sensors/discover"),
     enabled: entry.setting === "probe" || entry.setting === "address",
     refetchInterval: 5_000,
+  });
+  const nearby = useQuery({
+    queryKey: ["sensors", "bluetooth"],
+    queryFn: () => api.get<NearbyBluetooth>("/sensors/bluetooth"),
+    enabled: entry.setting === "bluetooth",
+    refetchInterval: 3_000,
   });
   const used = new Set(view.sensors.map((s) => s.config.rom));
   const probes = (scan.data?.onewire.probes ?? []).filter((p) => !used.has(p));
@@ -536,6 +560,43 @@ function SettingsStep({
           </Field>
         ))}
 
+      {entry.setting === "bluetooth" && (
+        <div className="stack" style={{ gap: 8 }}>
+          <span className="label">Which sensor?</span>
+          {nearby.data?.error && <div className="notice error small">{nearby.data.error}</div>}
+          {nearby.error && <ErrorNote error={nearby.error} />}
+          {!nearby.data?.error && !nearby.error && (nearby.data?.sensors.length ?? 0) === 0 && (
+            <span className="small muted row" style={{ gap: 8 }}>
+              <Loader2 size={16} className="spin" aria-hidden="true" /> Listening for sensors nearby… (batteries in? Govee app closed?)
+            </span>
+          )}
+          <div className="catalog-grid">
+            {nearby.data?.sensors.map((s) => (
+              <button
+                key={s.mac}
+                type="button"
+                className="catalog-item"
+                aria-pressed={config.mac === s.mac}
+                style={config.mac === s.mac ? { borderColor: "var(--accent)" } : undefined}
+                onClick={() => setConfig({ mac: s.mac, model: s.model })}
+              >
+                <strong>
+                  {s.temperature_c.toFixed(1)} °C · {s.humidity.toFixed(0)} %
+                </strong>
+                <span className="tiny muted">
+                  {s.name ?? s.model} · {[signalWords(s.rssi), `battery ${s.battery} %`].filter(Boolean).join(" · ")}
+                </span>
+                <span className="tiny faint mono">{s.mac}</span>
+              </button>
+            ))}
+          </div>
+          <span className="tiny faint">
+            Several sensors? Hold one in your hand: its temperature rises here within a minute. The last 4 characters of the
+            address are also in the sensor's name in the Govee app.
+          </span>
+        </div>
+      )}
+
       {entry.setting === "serial" && (
         <Field label="Serial port" hint="Leave as it is for a GPS on the header pins. USB GPS: /dev/ttyACM0 or /dev/ttyUSB0.">
           <input className="input mono" value={String(config.device ?? "")} onChange={(e) => setConfig({ ...config, device: e.target.value })} />
@@ -563,7 +624,9 @@ function TestStep({ entry, config }: { entry: CatalogEntry; config: Record<strin
           ? "Open and close the door, then test again: the reading should change."
           : entry.kind === "motion"
             ? "Wave in front of the sensor, then test again (PIRs need up to a minute to settle after power-up)."
-            : "One live reading, to check the wiring before saving."}
+            : entry.setting === "bluetooth"
+              ? "One live reading over Bluetooth, before saving."
+              : "One live reading, to check the wiring before saving."}
       </span>
       <div className={`notice ${test.data?.ok ? "ok" : test.data ? "error" : ""} row`} style={{ gap: 10 }} role="status">
         {test.isPending ? <Loader2 size={18} className="spin" aria-hidden="true" /> : null}
@@ -583,7 +646,11 @@ function TestStep({ entry, config }: { entry: CatalogEntry; config: Record<strin
         <RotateCw size={16} aria-hidden="true" /> Test again
       </button>
       {test.data && !test.data.ok && (
-        <span className="tiny faint">You can save anyway and fix the wiring later; the sensor then shows what's wrong.</span>
+        <span className="tiny faint">
+          {entry.setting === "bluetooth"
+            ? "You can save anyway; the sensor shows up as soon as the Pi hears it."
+            : "You can save anyway and fix the wiring later; the sensor then shows what's wrong."}
+        </span>
       )}
     </div>
   );

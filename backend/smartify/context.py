@@ -288,6 +288,8 @@ class AppContext:
             self.hardware.victron.stop()
         if self.hardware.heaters is not None:
             self.hardware.heaters.stop()
+        if hasattr(self.hardware.sensors, "close"):
+            self.hardware.sensors.close()  # the Bluetooth sensor listener
         # Nothing controls the relays once we exit, so leave them off.
         self.relays.all_off("shutdown", "service stopped")
         if self.hardware.gps is not None:

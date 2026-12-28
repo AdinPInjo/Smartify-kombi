@@ -1,6 +1,6 @@
 # Sensors
 
-Everything connected to the Pi's pins is added in the dashboard: **Sensors** tab →
+Everything connected to the Pi's pins, and Bluetooth thermometers, are added in the dashboard: **Sensors** tab →
 **Add sensor**. A wizard asks which sensor you have, shows where each wire goes on the
 Pi (with a picture of the pin header), takes one live reading to check the wiring, and
 saves it. Nothing to edit in `.env`.
@@ -28,6 +28,7 @@ every reading and Bluetooth message, with a filter (e.g. `fridge`).
 | DHT22 / AM2302, DHT11 | Cabin temperature and humidity | Any free GPIO |
 | DS18B20 probe | Fridge, water tank, outside, battery box (temperature only) | The 1-Wire pin; several probes on one pin |
 | BME280, SHT31, AHT20 | Accurate temperature and humidity (BME280: + pressure) | I2C (pins 3 and 5), next to the ADS1115 |
+| Govee Bluetooth thermometer (H5100, H5101 to H5108, H5174, H5177) | Temperature and humidity anywhere in the van, no wires | Bluetooth, nothing to connect |
 | GPS module | Map, trips, anti-theft, local weather | Serial (pins 8 and 10) |
 | Water tank sender | Fresh water level (and battery voltage) | ADS1115 on I2C |
 | Door contact (reed) | Doors, windows, lockers | Any free GPIO and ground |
@@ -48,6 +49,28 @@ echo "dtoverlay=w1-gpio,gpiopin=22" | sudo tee -a /boot/firmware/config.txt && s
 Wire all probes in parallel (red 3.3 V, black ground, yellow data) with **one** 4.7 kΩ
 resistor between data and 3.3 V. Each probe has its own id; warm one in your hand to see
 which one it is.
+
+## Govee Bluetooth thermometers
+
+The GoveeLife H5100 and its relatives (H5101, H5102, H5103, H5104, H5105, H5108, H5110,
+H5174, H5177) send their reading every few seconds as a plain Bluetooth broadcast. The Pi
+only listens: no pairing, no Govee app, no gateway, and nothing leaves the van.
+
+Add one under **Sensors → Add sensor → Govee Bluetooth thermometer**: the wizard lists the
+sensors it hears with their current temperature. With several new sensors, hold one in
+your hand and watch which temperature rises.
+
+- **Rules and safety cutoffs** work as with wired sensors. If a sensor is not heard for
+  3 minutes its reading is dropped, and after 10 minutes without a reading, rules that
+  depend on it switch their relay off (see docs/rules.md).
+- **Battery and signal** are shown on the Sensors page and under Diagnose.
+- **Range:** a few metres inside a van is no problem; metal (fridge, battery box) blocks
+  most of the signal.
+- If the Govee app is open on a phone nearby, the sensor may stop broadcasting until the
+  app is closed.
+
+On a Pi 3, WiFi and Bluetooth share one radio; listening is light and runs next to the
+Victron devices and the diesel heater.
 
 ## Doors and motion
 

@@ -25,10 +25,13 @@ from smartify.config import Settings
 from smartify.db import transaction
 from smartify.errors import Conflict, InvalidInput, NotFound
 from smartify.hardware.base import SensorConfig
+from smartify.hardware.govee import MAC, MODELS
 
 # --- the catalog ------------------------------------------------------------------------
 
-CLIMATE_KINDS = {"dht22", "dht11", "ds18b20", "bme280", "sht31", "aht20"}
+CLIMATE_KINDS = {"dht22", "dht11", "ds18b20", "bme280", "sht31", "aht20", "govee"}
+BLE_KINDS = {"govee"}
+"""Read over Bluetooth: no wires, found by their address (MAC)."""
 INPUT_KINDS = {"door", "motion"}
 GPIO_KINDS = {"dht22", "dht11", "door", "motion"}
 I2C_ADDRESSES = {"bme280": (0x76, 0x77), "sht31": (0x44, 0x45), "aht20": (0x38,)}
@@ -177,6 +180,16 @@ class SensorStore:
             if any(s.config.get("address") == address for s in others):
                 raise Conflict(f"another sensor already uses I2C address {hex(address)}")
             clean["address"] = address
+        if kind in BLE_KINDS:
+            mac = str(config.get("mac", "")).strip().upper()
+            if not MAC.match(mac):
+                raise InvalidInput("pick the sensor from the list of sensors found nearby")
+            if any(str(s.config.get("mac", "")).upper() == mac for s in others):
+                raise Conflict("this sensor is already added")
+            model = str(config.get("model") or MODELS[0]).upper()
+            if model not in MODELS:
+                raise InvalidInput(f"unknown model {model!r}")
+            clean["mac"], clean["model"] = mac, model
         if kind == "gps":
             device = str(config.get("device") or "/dev/serial0")
             if not device.startswith("/dev/"):

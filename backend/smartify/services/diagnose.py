@@ -41,6 +41,31 @@ def _pin(config: dict[str, Any]) -> str:
     return f"GPIO {gpio} (pin {GPIO_TO_PIN.get(gpio, '?')})" if gpio is not None else "its data pin"
 
 
+def bluetooth_hints(state: dict[str, Any] | None, good: int) -> list[str]:
+    """Hints for a Bluetooth thermometer: it has no wires, so it is about battery and distance."""
+    hints: list[str] = []
+    if state is None or good == 0:
+        hints.append(
+            "Not heard over Bluetooth. Is the battery in (a new sensor may have a plastic tab to pull out)? "
+            "Bring it next to the Pi once to check that it works at all."
+        )
+        hints.append(
+            "It works without the Govee app. If the app is open on a phone nearby, close it: "
+            "while the app is connected, the sensor may stop sending."
+        )
+        return hints
+    rssi = state.get("rssi")
+    if rssi is not None and rssi < -85:
+        hints.append(
+            f"Weak signal ({rssi} dBm): move it closer to the Pi, or away from metal "
+            "(a fridge or a battery box blocks most of the signal)."
+        )
+    battery = state.get("battery")
+    if battery is not None and battery <= 15:
+        hints.append(f"Battery at {battery} %: change it soon.")
+    return hints
+
+
 def climate_hints(
     kind: str, config: dict[str, Any], reads: int, good: int, errors: list[str]
 ) -> list[str]:

@@ -4,12 +4,14 @@
 - DS18B20: the kernel's 1-Wire driver (``dtoverlay=w1-gpio``), read from /sys
 - BME280, SHT31, AHT20: Adafruit's CircuitPython drivers over I2C
 - Door contacts, motion sensors: GPIO inputs through libgpiod
+- Govee Bluetooth thermometers: advertisements heard by BlueZ (see govee.py)
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -161,8 +163,28 @@ class GpioInput:
 class PiSensorFactory:
     def __init__(self, analog: Any = None) -> None:
         self._analog = analog
+        self._govee: Any = None
+
+    def _bluetooth(self) -> Any:
+        """The Govee listener, started on first use."""
+        if self._govee is None:
+            from smartify.hardware.pi.govee import BleGoveeListener
+
+            self._govee = BleGoveeListener()
+        self._govee.ensure_running()
+        return self._govee
+
+    def close(self) -> None:
+        if self._govee is not None:
+            self._govee.stop()
 
     def climate(self, config: SensorConfig) -> Any:
+        if config.kind == "govee":
+            from smartify.hardware.pi.govee import GoveeSensor
+
+            listener = self._bluetooth()
+            listener.remember(config.config["mac"], config.config.get("model", "H5100"))
+            return GoveeSensor(config.name, config.config["mac"], listener)
         if config.kind in ("dht22", "dht11"):
             from smartify.hardware.pi.dht22 import Dht22Sensor
 
@@ -202,9 +224,54 @@ class PiSensorFactory:
                 log.info("I2C scan failed: %s", exc)
         return {"onewire": onewire, "i2c": i2c}
 
+    def bluetooth(self) -> dict[str, Any]:
+        """Bluetooth sensors heard in the last two minutes (starts listening if needed)."""
+        try:
+            listener = self._bluetooth()
+        except HardwareError as exc:
+            return {"error": str(exc), "sensors": []}
+        return {
+            "error": listener.error,
+            "sensors": [
+                {
+                    "mac": s.mac,
+                    "name": s.name,
+                    "model": s.model,
+                    "temperature_c": s.reading.temperature_c,
+                    "humidity": s.reading.humidity,
+                    "battery": s.reading.battery,
+                    "rssi": s.rssi,
+                    "seen_at": int(s.seen_at),
+                }
+                for s in listener.nearby()
+            ],
+        }
+
+    def bluetooth_state(self, mac: str) -> dict[str, Any] | None:
+        """Battery and signal of a saved Bluetooth sensor, if it was heard."""
+        heard = self._govee.latest(mac) if self._govee is not None else None
+        if heard is None:
+            return None
+        return {"battery": heard.reading.battery, "rssi": heard.rssi, "seen_at": int(heard.seen_at)}
+
     def test(self, kind: str, config: dict[str, Any]) -> dict[str, Any]:
         probe = SensorConfig("test", "test", kind, config)
         try:
+            if kind == "govee":
+                sensor = self.climate(probe)
+                reading = sensor.read()
+                deadline = time.monotonic() + 12
+                while not reading.ok and time.monotonic() < deadline:
+                    time.sleep(1)  # it sends every few seconds
+                    reading = sensor.read()
+                if not reading.ok:
+                    return {"ok": False, "text": reading.error}
+                state = self.bluetooth_state(config["mac"]) or {}
+                return {
+                    "ok": True,
+                    "text": f"{reading.temperature_c:.1f} °C, {reading.humidity:.0f} %, "
+                    f"battery {state.get('battery', '?')} %",
+                }
             if kind in ("door", "motion"):
                 gpio = self.input(probe)
                 state = gpio.read()
@@ -228,8 +295,6 @@ class PiSensorFactory:
             sensor = self.climate(probe)
             reading = sensor.read()
             if not reading.ok and kind in ("dht22", "dht11"):
-                import time
-
                 time.sleep(2.2)  # DHT reads fail now and then: one more try
                 reading = sensor.read()
         except HardwareError as exc:
