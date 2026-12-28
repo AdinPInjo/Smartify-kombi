@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from smartify.api.deps import Ctx, User
+from smartify.services.climate import history_step
 from smartify.services.gps_archive import archive_dir, is_archive_name, list_archives
 
 router = APIRouter(tags=["sensors"])
@@ -28,6 +29,42 @@ def _since(hours: int) -> int:
 @router.get("/climate")
 def climate(ctx: Ctx, _: User) -> dict:
     return {"sensors": [asdict(s) for s in ctx.climate.snapshots()]}
+
+
+@router.get("/climate/series")
+def climate_series(
+    ctx: Ctx,
+    _: User,
+    start: int | None = Query(None, ge=0),
+    end: int | None = Query(None, ge=0),
+    points: int = Query(600, ge=50, le=2000),
+) -> dict:
+    """Every climate sensor between ``start`` and ``end`` (unix seconds), downsampled.
+
+    Default: the last 24 hours. Each point is [t, temp avg, min, max, humidity avg, min, max]
+    over ``step`` seconds, plus exact stats for the whole range per sensor.
+    """
+    now = int(time.time())
+    end = min(end or now, now + 60)
+    start = start if start is not None else end - 24 * 3600
+    if end - start < 600:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "the range is under 10 minutes")
+    if end - start > 400 * 86400:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "the range is over 400 days")
+    step = history_step(end - start, points)
+    return {
+        "start": start,
+        "end": end,
+        "step": step,
+        "sensors": [
+            {
+                "sensor": name,
+                "points": ctx.climate.series(name, start, end, step),
+                "stats": ctx.climate.stats(name, start, end),
+            }
+            for name in ctx.climate.sensor_names
+        ],
+    }
 
 
 @router.get("/climate/{sensor}/history")

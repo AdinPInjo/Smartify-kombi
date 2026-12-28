@@ -252,3 +252,112 @@ class ClimateService:
                 (sensor, since),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    # --- history for the Climate chart -----------------------------------------------
+
+    def series(self, sensor: str, start: int, end: int, step: int) -> list[list[float | None]]:
+        """Averages per ``step`` seconds: [t, temp avg, min, max, humidity avg, min, max]."""
+        with transaction(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT (created_at / ?) * ? AS t, AVG(temperature_c), MIN(temperature_c), "
+                "MAX(temperature_c), AVG(humidity), MIN(humidity), MAX(humidity) "
+                "FROM sensor_samples WHERE sensor = ? AND ok = 1 "
+                "AND created_at >= ? AND created_at < ? GROUP BY t ORDER BY t",
+                (step, step, sensor, start, end),
+            ).fetchall()
+        return [
+            [row[0], *(None if v is None else round(v, 2) for v in tuple(row)[1:])] for row in rows
+        ]
+
+    def stats(self, sensor: str, start: int, end: int) -> dict:
+        """Exact figures for a time range: extremes with their time, average, trend, coverage."""
+        where = "sensor = ? AND ok = 1 AND created_at >= ? AND created_at < ?"
+        args = (sensor, start, end)
+        with transaction(self._db_path) as conn:
+            good, failed = conn.execute(
+                "SELECT SUM(ok = 1), SUM(ok = 0) FROM sensor_samples "
+                "WHERE sensor = ? AND created_at >= ? AND created_at < ?",
+                args,
+            ).fetchone()
+            averages = conn.execute(
+                f"SELECT AVG(temperature_c), AVG(humidity) FROM sensor_samples WHERE {where}", args
+            ).fetchone()
+
+            def extreme(column: str, order: str) -> dict | None:
+                row = conn.execute(
+                    f"SELECT {column}, created_at FROM sensor_samples WHERE {where} "
+                    f"AND {column} IS NOT NULL ORDER BY {column} {order}, created_at DESC LIMIT 1",
+                    args,
+                ).fetchone()
+                return {"value": round(row[0], 2), "at": row[1]} if row else None
+
+            def edge(order: str) -> dict | None:
+                row = conn.execute(
+                    f"SELECT temperature_c, humidity, created_at FROM sensor_samples WHERE {where} "
+                    f"ORDER BY created_at {order} LIMIT 1",
+                    args,
+                ).fetchone()
+                return {"temperature_c": row[0], "humidity": row[1], "at": row[2]} if row else None
+
+            first, last = edge("ASC"), edge("DESC")
+            recent = []
+            if last is not None:
+                recent = conn.execute(
+                    f"SELECT created_at, temperature_c, humidity FROM sensor_samples WHERE {where} "
+                    "AND created_at >= ? ORDER BY created_at",
+                    (*args, last["at"] - 3600),
+                ).fetchall()
+            temperature = {
+                "min": extreme("temperature_c", "ASC"),
+                "max": extreme("temperature_c", "DESC"),
+                "avg": _round(averages[0]),
+                "trend_per_hour": _slope_per_hour([(r[0], r[1]) for r in recent]),
+            }
+            humidity = {
+                "min": extreme("humidity", "ASC"),
+                "max": extreme("humidity", "DESC"),
+                "avg": _round(averages[1]),
+                "trend_per_hour": _slope_per_hour([(r[0], r[2]) for r in recent]),
+            }
+        # Minutes since the sensor's first reading in the range (a sensor added an hour ago
+        # isn't missing the 23 hours before it).
+        since = max(start, first["at"]) if first else start
+        expected = max(1, (min(end, int(self._clock())) - since) // 60 + 1)
+        return {
+            "samples": good or 0,
+            "failed": failed or 0,
+            "coverage": round(min(1.0, (good or 0) / expected), 3),
+            "first": first,
+            "last": last,
+            "temperature": temperature,
+            "humidity": humidity if averages[1] is not None else None,
+        }
+
+
+HISTORY_STEPS = (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400)
+"""Bucket sizes for the chart, in seconds: the history is stored once a minute."""
+
+
+def history_step(span_seconds: int, points: int) -> int:
+    """The smallest bucket that keeps the chart at about ``points`` points."""
+    wanted = span_seconds / max(points, 1)
+    return next((step for step in HISTORY_STEPS if step >= wanted), HISTORY_STEPS[-1])
+
+
+def _round(value: float | None, digits: int = 2) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def _slope_per_hour(points: list[tuple[int, float | None]]) -> float | None:
+    """Least-squares change per hour over the given (time, value) points."""
+    pairs = [(t, v) for t, v in points if v is not None]
+    if len(pairs) < 10 or pairs[-1][0] - pairs[0][0] < 1200:
+        return None  # under 20 minutes of data says little about a trend
+    n = len(pairs)
+    mean_t = sum(t for t, _ in pairs) / n
+    mean_v = sum(v for _, v in pairs) / n
+    spread = sum((t - mean_t) ** 2 for t, _ in pairs)
+    if spread == 0:
+        return None
+    slope = sum((t - mean_t) * (v - mean_v) for t, v in pairs) / spread
+    return round(slope * 3600, 2)

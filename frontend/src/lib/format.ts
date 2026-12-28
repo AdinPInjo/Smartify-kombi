@@ -7,7 +7,8 @@ export function fmt(value: number | null | undefined, digits = 1, fallback = "�
 export function signed(value: number | null | undefined, digits = 1): string {
   if (value === null || value === undefined) return "–";
   const text = Math.abs(value).toFixed(digits);
-  return value < 0 ? `−${text}` : value > 0 ? `+${text}` : text;
+  if (Number(text) === 0) return text; // no "−0.0" for a value that rounds to zero
+  return value < 0 ? `−${text}` : `+${text}`;
 }
 
 export function duration(seconds: number): string {

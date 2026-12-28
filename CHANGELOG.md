@@ -7,6 +7,27 @@ Each section is shown in the dashboard under Settings → Updates, so write it f
 the people using the van. A release needs a `## X.Y.Z - YYYY-MM-DD` section here
 (see docs/releasing.md).
 
+## 0.14.0 - 2026-12-29
+
+### Changed
+- Climate history rebuilt for people who want the numbers. The chart has real axes and
+  a crosshair: hover or touch anywhere for every sensor's value at that moment (with the
+  minimum and maximum of that interval). Drag across it to zoom in, step back and forth
+  in time with ‹ ›, or use the arrow keys. Ranges from 1 hour to 90 days.
+- Switch the chart between temperature, humidity, dew point and absolute humidity (g/m³,
+  to compare rooms at different temperatures). A min/max band shows what the averages
+  hide.
+- A table under the chart with exact figures for the visible range, per sensor: latest,
+  minimum and maximum (with when), average, change, trend per hour, and how much of the
+  time the sensor delivered data.
+- "All sensors now": every sensor at a glance, with its dew point, in its chart color.
+  A sensor that has never delivered a reading says so, instead of showing an empty value.
+- The overview, the panel and "Inside now" pick a working sensor instead of a broken one.
+- "Inside now" shows the dew point and how much warmer it is inside than outside.
+
+### Fixed
+- No more "−0.0" for changes that round to zero.
+
 ## 0.13.0 - 2026-12-28
 
 ### Added
