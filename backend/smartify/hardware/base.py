@@ -223,3 +223,5 @@ class Hardware:
     heaters: HeaterBackend | None = None
     sensors: Any = None
     """Builds sensor drivers from the dashboard's sensor list (``SensorFactory``)."""
+    govee: Any = None
+    """Latest broadcasts of Govee Bluetooth sensors nearby (``GoveeStore``)."""

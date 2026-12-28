@@ -51,7 +51,7 @@ def build_relay_driver(settings: Settings) -> RelayDriver:
     return PinctrlRelayDriver()
 
 
-CLIMATE_KINDS = {"dht22", "dht11", "ds18b20", "bme280", "sht31", "aht20"}
+CLIMATE_KINDS = {"dht22", "dht11", "ds18b20", "bme280", "sht31", "aht20", "govee"}
 
 
 class FailedSensor:
@@ -106,7 +106,8 @@ def _build_mock(
     relays = mock.MockRelayDriver()
     pins = {seed.name: seed.gpio_pin for seed in settings.default_relays}
     cabin = mock.MockCabin(relays, heater_pin=pins.get("heater"), fan_pin=pins.get("fan"))
-    factory = mock.MockSensorFactory(cabin)
+    govee = mock.MockGovee(cabin)
+    factory = mock.MockSensorFactory(cabin, govee)
     climate = climate_sensors(factory, sensors)
     gps = mock.MockGpsReceiver() if gps_config is not None else None
     log.info("Using simulated hardware (%d climate sensors)", len(climate))
@@ -118,6 +119,7 @@ def _build_mock(
         victron=mock.MockVictronListener(),
         heaters=mock.MockHeaters(),
         sensors=factory,
+        govee=govee,
     )
 
 
@@ -128,7 +130,15 @@ def _build_pi(settings: Settings, sensors: list[SensorConfig], gps_config: dict 
     from smartify.hardware.pi.sensors import PiSensorFactory
 
     analog = Ads1115Reader(settings.ads1115_bus, settings.ads1115_address)
-    factory = PiSensorFactory(analog)
+    # Always listen, so Govee sensors nearby show up in the Add sensor wizard.
+    govee = None
+    try:
+        from smartify.hardware.pi.govee import BleGoveeListener
+
+        govee = BleGoveeListener()
+    except HardwareError:
+        log.exception("Bluetooth support for Govee sensors is missing")
+    factory = PiSensorFactory(analog, govee)
     climate = climate_sensors(factory, sensors)
     gps = None
     if gps_config is not None:
@@ -161,4 +171,5 @@ def _build_pi(settings: Settings, sensors: list[SensorConfig], gps_config: dict 
         victron=victron,
         heaters=heaters,
         sensors=factory,
+        govee=govee,
     )

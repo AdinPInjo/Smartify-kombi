@@ -28,7 +28,7 @@ from smartify.hardware.base import SensorConfig
 
 # --- the catalog ------------------------------------------------------------------------
 
-CLIMATE_KINDS = {"dht22", "dht11", "ds18b20", "bme280", "sht31", "aht20"}
+CLIMATE_KINDS = {"dht22", "dht11", "ds18b20", "bme280", "sht31", "aht20", "govee"}
 INPUT_KINDS = {"door", "motion"}
 GPIO_KINDS = {"dht22", "dht11", "door", "motion"}
 I2C_ADDRESSES = {"bme280": (0x76, 0x77), "sht31": (0x44, 0x45), "aht20": (0x38,)}
@@ -51,6 +51,7 @@ RESERVED_PINS = {
 USABLE_PINS = [p for p in range(2, 28) if p not in RESERVED_PINS]
 NAME = re.compile(r"^[a-z0-9_]{1,24}$")
 ROM_ID = re.compile(r"^28-[0-9a-f]{12}$")
+MAC = re.compile(r"^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$")
 
 
 def _now() -> int:
@@ -168,6 +169,15 @@ class SensorStore:
                 raise Conflict("this probe is already added")
             bus = int(config.get("bus_pin", self.onewire_pin() or 4))
             clean["rom"], clean["bus_pin"] = rom, bus
+        if kind == "govee":
+            mac = str(config.get("mac", "")).strip().upper()
+            if not MAC.match(mac):
+                raise InvalidInput("pick the sensor from the list of Govee sensors nearby")
+            if any(s.kind == "govee" and s.config.get("mac") == mac for s in others):
+                raise Conflict("this Govee sensor is already added")
+            clean["mac"] = mac
+            if config.get("model"):
+                clean["model"] = str(config["model"])[:12]
         if kind in I2C_ADDRESSES:
             address = config.get("address", I2C_ADDRESSES[kind][0])
             address = int(address, 16) if isinstance(address, str) else int(address)

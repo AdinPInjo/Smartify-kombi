@@ -8,6 +8,7 @@ export type SensorKind =
   | "bme280"
   | "sht31"
   | "aht20"
+  | "govee"
   | "gps"
   | "water_tank"
   | "door"
@@ -21,7 +22,7 @@ export interface CatalogEntry {
   short: string;
   category: Category;
   /** What the dashboard field needs: a GPIO pin, an I2C address, a 1-Wire probe, a serial port, nothing. */
-  setting: "pin" | "address" | "probe" | "serial" | "none";
+  setting: "pin" | "address" | "probe" | "serial" | "bluetooth" | "none";
   addresses?: number[];
   suggestedName: string;
   wiring: string[];
@@ -116,6 +117,21 @@ export const CATALOG: CatalogEntry[] = [
     suggestedName: "cabin",
     pins: [1, 3, 5, 9],
     wiring: ["VIN → pin 1 (3.3 V)", "GND → pin 9 (ground)", "SDA → pin 3", "SCL → pin 5"],
+  },
+  {
+    kind: "govee",
+    name: "Govee Bluetooth thermometer",
+    short: "Wireless temperature and humidity on a battery: H5110, H5100, H5075 and similar. No wires, add as many as you like.",
+    category: "climate",
+    setting: "bluetooth",
+    suggestedName: "cabin",
+    pins: [],
+    wiring: [
+      "Put the battery in (or pull out the plastic tab).",
+      "Place it where you want to measure, within about 10 m of the Pi. Metal walls and the fridge block Bluetooth, so put it in the fridge only to test.",
+      "No pairing, no Govee app and no account: Smartify listens to the readings the sensor broadcasts every few seconds.",
+    ],
+    note: "Supported: H5100, H5101, H5102, H5104, H5105, H5108, H5110, H5174, H5177, H5072, H5075.",
   },
   {
     kind: "gps",

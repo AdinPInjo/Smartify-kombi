@@ -7,6 +7,18 @@ Each section is shown in the dashboard under Settings → Updates, so write it f
 the people using the van. A release needs a `## X.Y.Z - YYYY-MM-DD` section here
 (see docs/releasing.md).
 
+## 0.13.0 - 2026-12-28
+
+### Added
+- Govee Bluetooth thermometers: wireless temperature and humidity sensors on a battery, no
+  wires. Sensors → Add sensor → "Govee Bluetooth thermometer" lists the ones nearby with
+  their live reading, so you just pick one and name it (e.g. cabin, bed, outside). Add as
+  many as you like. No pairing, no Govee app and no account: Smartify listens to what they
+  broadcast. Tested with the H5110; the H5100, H5101, H5102, H5104, H5105, H5108, H5174,
+  H5177, H5072 and H5075 use the same format.
+- Each Govee sensor shows its battery level, and Diagnose shows its Bluetooth signal and
+  warns when the battery is low or the signal is weak.
+
 ## 0.12.2 - 2026-11-04
 
 ### Changed

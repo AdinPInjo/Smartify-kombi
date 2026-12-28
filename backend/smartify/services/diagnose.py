@@ -50,6 +50,13 @@ def climate_hints(
     text = " ".join(errors).lower()
     hints: list[str] = []
     if good == 0:
+        if kind == "govee":
+            hints.append(
+                "Nothing heard from this sensor. Check the battery (pull the plastic tab), and keep "
+                "it within about 10 m of the Pi: metal walls and the fridge block Bluetooth."
+            )
+            hints.append("No pairing and no Govee app needed: Smartify listens to its broadcasts.")
+            return hints
         if kind in ("dht22", "dht11"):
             hints.append(
                 f"No reading at all. Check the three wires: + to pin 1 (3.3 V), − to a ground pin, "
@@ -143,3 +150,18 @@ def water_hints(reading: Any) -> list[str]:
         f"No reading: {reading.error}.",
         "Check the ADS1115: VDD to 3.3 V, GND, SDA to pin 3, SCL to pin 5; the sender on A0, the divider on A1.",
     ]
+
+
+def govee_hints(rssi: int | None, battery: int | None) -> list[str]:
+    """Signal and battery of a Govee Bluetooth sensor, in words."""
+    hints: list[str] = []
+    if battery is not None and battery <= 20:
+        hints.append(f"The battery is at {battery} %: replace it soon.")
+    if rssi is not None and rssi < -88:
+        hints.append(
+            f"Weak signal ({rssi} dBm): readings may drop out. Move the sensor or the Pi a little "
+            "closer, away from metal."
+        )
+    elif rssi is not None:
+        hints.append(f"Bluetooth signal: {rssi} dBm (fine above about −85).")
+    return hints

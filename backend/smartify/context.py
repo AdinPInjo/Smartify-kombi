@@ -171,6 +171,8 @@ class AppContext:
             self.hardware.victron.start(self.energy.on_reading)
         if self.hardware.heaters is not None:
             self.hardware.heaters.start()
+        if self.hardware.govee is not None:
+            self.hardware.govee.start()
             self.heaters.apply()
         s = self.settings
         self.workers = [
@@ -288,6 +290,8 @@ class AppContext:
             self.hardware.victron.stop()
         if self.hardware.heaters is not None:
             self.hardware.heaters.stop()
+        if self.hardware.govee is not None:
+            self.hardware.govee.stop()
         # Nothing controls the relays once we exit, so leave them off.
         self.relays.all_off("shutdown", "service stopped")
         if self.hardware.gps is not None:

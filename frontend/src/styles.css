@@ -830,6 +830,7 @@ details > summary { color: var(--muted); }
 }
 .catalog-item:hover:not(:disabled) { border-color: var(--accent); }
 .catalog-item:disabled { opacity: 0.5; cursor: default; }
+.catalog-item.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .pi-header { display: grid; grid-template-columns: 1fr; gap: 3px; max-width: 460px; }
 .pin-row { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
 .pin {

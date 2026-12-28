@@ -3,6 +3,7 @@
 - DHT22 / DHT11: ``adafruit-circuitpython-dht`` (see dht22.py)
 - DS18B20: the kernel's 1-Wire driver (``dtoverlay=w1-gpio``), read from /sys
 - BME280, SHT31, AHT20: Adafruit's CircuitPython drivers over I2C
+- Govee Bluetooth thermo-hygrometers: their broadcasts (see govee.py)
 - Door contacts, motion sensors: GPIO inputs through libgpiod
 """
 
@@ -159,10 +160,17 @@ class GpioInput:
 
 
 class PiSensorFactory:
-    def __init__(self, analog: Any = None) -> None:
+    def __init__(self, analog: Any = None, govee: Any = None) -> None:
         self._analog = analog
+        self._govee = govee
 
     def climate(self, config: SensorConfig) -> Any:
+        if config.kind == "govee":
+            from smartify.hardware.govee import GoveeSensor
+
+            if self._govee is None:
+                raise HardwareError("Bluetooth is not available, so Govee sensors can't be read")
+            return GoveeSensor(config.name, config.config["mac"], self._govee)
         if config.kind in ("dht22", "dht11"):
             from smartify.hardware.pi.dht22 import Dht22Sensor
 
@@ -200,7 +208,10 @@ class PiSensorFactory:
                             pass
             except Exception as exc:  # noqa: BLE001
                 log.info("I2C scan failed: %s", exc)
-        return {"onewire": onewire, "i2c": i2c}
+        from smartify.hardware.govee import nearby_view
+
+        govee = nearby_view(self._govee) if self._govee is not None else []
+        return {"onewire": onewire, "i2c": i2c, "govee": govee}
 
     def test(self, kind: str, config: dict[str, Any]) -> dict[str, Any]:
         probe = SensorConfig("test", "test", kind, config)

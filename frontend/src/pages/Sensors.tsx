@@ -32,9 +32,29 @@ interface SensorsView {
   available: boolean;
 }
 
+interface GoveeNearby {
+  mac: string;
+  name: string | null;
+  model: string | null;
+  rssi: number | null;
+  temperature_c: number | null;
+  humidity: number | null;
+  battery: number | null;
+  supported: boolean;
+}
+
 interface Discovered {
   onewire: { enabled: boolean; probes: string[] };
   i2c: { enabled: boolean; addresses: number[] };
+  govee?: GoveeNearby[];
+}
+
+/** The last four characters of the Bluetooth address, the same as in the sensor's name (GVH5110_315E). */
+const shortMac = (mac: string) => mac.replace(/:/g, "").slice(-4);
+
+function signal(rssi: number | null): string {
+  if (rssi == null) return "";
+  return rssi >= -70 ? "strong signal" : rssi >= -85 ? "good signal" : "weak signal";
 }
 
 const CATEGORY_ICON: Record<Category, ReactNode> = {
@@ -159,7 +179,9 @@ function SensorRow({
           ? `probe ${sensor.config.rom}`
           : typeof sensor.config.device === "string"
             ? String(sensor.config.device)
-            : "";
+            : typeof sensor.config.mac === "string"
+              ? `Bluetooth ${String(sensor.config.model ?? "")} ${shortMac(sensor.config.mac as string)}`.replace("  ", " ")
+              : "";
   const dot = sensor.status.ok === true ? "ok" : sensor.status.ok === false ? "bad" : "warn";
   return (
     <div className="row-between" style={{ gap: 10, alignItems: "flex-start" }}>
@@ -359,7 +381,8 @@ function SensorWizard({ start, view, onClose }: { start: CatalogEntry | null; vi
       : step === "settings"
         ? /^[a-z0-9_]{1,24}$/.test(name) &&
           (entry?.setting !== "pin" || typeof config.pin === "number") &&
-          (entry?.setting !== "probe" || typeof config.rom === "string")
+          (entry?.setting !== "probe" || typeof config.rom === "string") &&
+          (entry?.setting !== "bluetooth" || typeof config.mac === "string")
         : true;
 
   return (
@@ -422,6 +445,19 @@ function ChooseStep({ view, onPick }: { view: SensorsView; onPick: (entry: Catal
 
 function WireStep({ entry, config, view, onPin }: { entry: CatalogEntry; config: Record<string, unknown>; view: SensorsView; onPin: (pin: number) => void }) {
   const dataGpio = entry.setting === "pin" ? (config.pin as number | null) : entry.setting === "probe" ? (config.bus_pin as number) : null;
+  if (entry.setting === "bluetooth") {
+    return (
+      <div className="stack" style={{ gap: 12 }}>
+        <span className="small muted">Nothing to wire. Get the sensor ready:</span>
+        <ol className="guide-list">
+          {entry.wiring.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ol>
+        {entry.note && <span className="tiny faint">{entry.note}</span>}
+      </div>
+    );
+  }
   return (
     <div className="stack" style={{ gap: 12 }}>
       <span className="small muted">
@@ -463,8 +499,8 @@ function SettingsStep({
   const scan = useQuery({
     queryKey: ["sensors", "discover"],
     queryFn: () => api.get<Discovered>("/sensors/discover"),
-    enabled: entry.setting === "probe" || entry.setting === "address",
-    refetchInterval: 5_000,
+    enabled: entry.setting === "probe" || entry.setting === "address" || entry.setting === "bluetooth",
+    refetchInterval: entry.setting === "bluetooth" ? 3_000 : 5_000,
   });
   const used = new Set(view.sensors.map((s) => s.config.rom));
   const probes = (scan.data?.onewire.probes ?? []).filter((p) => !used.has(p));
@@ -536,6 +572,16 @@ function SettingsStep({
           </Field>
         ))}
 
+      {entry.setting === "bluetooth" && (
+        <GoveePicker
+          nearby={scan.data?.govee}
+          loading={scan.isPending}
+          added={new Set(view.sensors.filter((s) => typeof s.config.mac === "string").map((s) => s.config.mac as string))}
+          chosen={config.mac as string | undefined}
+          onChoose={(g) => setConfig({ ...config, mac: g.mac, model: g.model ?? undefined })}
+        />
+      )}
+
       {entry.setting === "serial" && (
         <Field label="Serial port" hint="Leave as it is for a GPS on the header pins. USB GPS: /dev/ttyACM0 or /dev/ttyUSB0.">
           <input className="input mono" value={String(config.device ?? "")} onChange={(e) => setConfig({ ...config, device: e.target.value })} />
@@ -544,6 +590,68 @@ function SettingsStep({
       {entry.kind === "water_tank" && (
         <span className="small muted">Nothing to set here. After saving and restarting, calibrate it here in the Sensors tab (the ruler icon).</span>
       )}
+    </div>
+  );
+}
+
+function GoveePicker({
+  nearby,
+  loading,
+  added,
+  chosen,
+  onChoose,
+}: {
+  nearby: GoveeNearby[] | undefined;
+  loading: boolean;
+  added: Set<string>;
+  chosen: string | undefined;
+  onChoose: (g: GoveeNearby) => void;
+}) {
+  const list = (nearby ?? []).filter((g) => !added.has(g.mac));
+  const alreadyAdded = (nearby ?? []).length - list.length;
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <span className="label">Which sensor?</span>
+      {list.length === 0 ? (
+        <div className="notice row" style={{ gap: 10 }} role="status">
+          <Loader2 size={18} className="spin" aria-hidden="true" />
+          <span className="small">
+            {loading
+              ? "Listening for Govee sensors…"
+              : alreadyAdded > 0
+                ? "Listening… The Govee sensors heard so far are already added."
+                : "Listening… None heard yet. Is the battery in? Bring it closer to the Pi."}
+          </span>
+        </div>
+      ) : (
+        <div className="list" role="radiogroup" aria-label="Govee sensors nearby">
+          {list.map((g) => (
+            <button
+              key={g.mac}
+              type="button"
+              role="radio"
+              aria-checked={chosen === g.mac}
+              className={`catalog-item ${chosen === g.mac ? "selected" : ""}`}
+              disabled={!g.supported}
+              onClick={() => onChoose(g)}
+            >
+              <strong>
+                {g.model ?? "Govee"} · {shortMac(g.mac)}
+              </strong>
+              <span className="small">
+                {g.supported && g.temperature_c != null
+                  ? `${g.temperature_c.toFixed(1)} °C · ${g.humidity?.toFixed(0)} %${g.battery != null ? ` · battery ${g.battery} %` : ""}`
+                  : "This model isn't supported yet"}
+              </span>
+              <span className="tiny faint">{signal(g.rssi)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <span className="tiny faint">
+        Several sensors? Hold one in your hand or breathe on it: its temperature or humidity goes up within a few seconds. The
+        four characters (e.g. 315E) are the end of its Bluetooth name.
+      </span>
     </div>
   );
 }
@@ -563,7 +671,9 @@ function TestStep({ entry, config }: { entry: CatalogEntry; config: Record<strin
           ? "Open and close the door, then test again: the reading should change."
           : entry.kind === "motion"
             ? "Wave in front of the sensor, then test again (PIRs need up to a minute to settle after power-up)."
-            : "One live reading, to check the wiring before saving."}
+            : entry.setting === "bluetooth"
+              ? "The sensor's latest broadcast."
+              : "One live reading, to check the wiring before saving."}
       </span>
       <div className={`notice ${test.data?.ok ? "ok" : test.data ? "error" : ""} row`} style={{ gap: 10 }} role="status">
         {test.isPending ? <Loader2 size={18} className="spin" aria-hidden="true" /> : null}

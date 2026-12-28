@@ -22,6 +22,7 @@ from smartify.hardware.base import (
     HeaterStatus,
     InputState,
 )
+from smartify.hardware.govee import GoveeSensor, GoveeStore, nearby_view
 
 
 class MockRelayDriver:
@@ -81,6 +82,43 @@ class MockClimateSensor:
         temperature = self._cabin.temperature() + self._offset + random.uniform(-0.1, 0.1)
         humidity = 55.0 + 10.0 * math.sin(time.time() / 1800.0) + random.uniform(-1, 1)
         return ClimateReading(self.name, round(temperature, 1), round(humidity, 1))
+
+
+def pack_govee(temperature: float, humidity: float) -> bytes:
+    """The three bytes a Govee sensor sends for this reading."""
+    value = round(abs(temperature) * 10) * 1000 + round(humidity * 10)
+    if temperature < 0:
+        value |= 0x800000
+    return value.to_bytes(3, "big")
+
+
+class MockGovee(GoveeStore):
+    """Two Govee H5110s next to the simulated van: one in the cabin, one in the fridge."""
+
+    DEVICES = {
+        "A4:C1:38:00:31:5E": ("GVH5110_315E", 0.4, 0.0, 88),
+        "A4:C1:38:00:7B:21": ("GVH5110_7B21", -10.0, -8.0, 61),
+    }
+
+    def __init__(self, cabin: MockCabin | None = None) -> None:
+        super().__init__()
+        self._cabin = cabin
+
+    def _broadcast(self) -> None:
+        base = self._cabin.temperature() if self._cabin is not None else 18.0
+        for mac, (name, offset, humid, battery) in self.DEVICES.items():
+            temperature = base + offset + random.uniform(-0.1, 0.1)
+            humidity = max(0.0, min(99.0, 52.0 + humid + random.uniform(-0.5, 0.5)))
+            data = b"\x01\x01" + pack_govee(temperature, humidity) + bytes([battery])
+            self.heard(mac, name, {0x0001: data}, -48 - int(abs(offset)))
+
+    def latest(self, mac: str):
+        self._broadcast()
+        return super().latest(mac)
+
+    def nearby(self):
+        self._broadcast()
+        return super().nearby()
 
 
 class MockAnalogReader:
@@ -401,10 +439,13 @@ class MockSensorFactory:
 
     PROBES = ("28-0316a2797a1f", "28-04179cd3e2ff")
 
-    def __init__(self, cabin: MockCabin) -> None:
+    def __init__(self, cabin: MockCabin, govee: GoveeStore | None = None) -> None:
         self._cabin = cabin
+        self._govee = govee if govee is not None else MockGovee(cabin)
 
     def climate(self, config: Any) -> Any:
+        if config.kind == "govee":
+            return GoveeSensor(config.name, config.config["mac"], self._govee)
         offsets = {"dht22": 0.0, "dht11": 0.3, "bme280": -0.2, "sht31": 0.1, "aht20": 0.2}
         if config.kind == "ds18b20":
             # Probes sit in colder places: the fridge, the water tank, outside.
@@ -420,6 +461,7 @@ class MockSensorFactory:
         return {
             "onewire": {"enabled": True, "probes": list(self.PROBES)},
             "i2c": {"enabled": True, "addresses": [0x48, 0x76]},
+            "govee": nearby_view(self._govee),
         }
 
     def test(self, kind: str, config: dict[str, Any]) -> dict[str, Any]:

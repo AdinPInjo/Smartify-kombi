@@ -30,7 +30,9 @@ def _status(ctx: Ctx, sensor: SensorConfig) -> dict[str, Any]:
             return {"ok": None, "text": "starting…"}
         if snapshot.status == "ready":
             humidity = f" · {snapshot.humidity:.0f} %" if snapshot.humidity is not None else ""
-            return {"ok": True, "text": f"{snapshot.temperature_c:.1f} °C{humidity}"}
+            battery = _govee_battery(ctx, sensor)
+            extra = f" · battery {battery} %" if battery is not None else ""
+            return {"ok": True, "text": f"{snapshot.temperature_c:.1f} °C{humidity}{extra}"}
         if snapshot.status == "warming_up":
             return {"ok": None, "text": "first readings…"}
         return {"ok": False, "text": snapshot.last_error or "no readings"}
@@ -64,6 +66,17 @@ def _status(ctx: Ctx, sensor: SensorConfig) -> dict[str, Any]:
             return {"ok": True, "text": f"{reading.level_percent} %"}
         return {"ok": False, "text": reading.error or "no reading yet"}
     return {"ok": None, "text": ""}
+
+
+def _govee_sample(ctx: Ctx, sensor: SensorConfig) -> Any:
+    if sensor.kind != "govee" or ctx.hardware.govee is None:
+        return None
+    return ctx.hardware.govee.latest(sensor.config.get("mac", ""))
+
+
+def _govee_battery(ctx: Ctx, sensor: SensorConfig) -> int | None:
+    sample = _govee_sample(ctx, sensor)
+    return sample.data.battery if sample is not None and sample.data is not None else None
 
 
 def _view(ctx: Ctx, sensor: SensorConfig) -> dict[str, Any]:
@@ -167,6 +180,11 @@ def diagnostics(sensor_id: str, ctx: Ctx, _: User) -> dict:
         result["hints"] = diagnose.climate_hints(
             sensor.kind, sensor.config, data["reads"], data["good"], errors
         )
+        sample = _govee_sample(ctx, sensor)
+        if sample is not None:
+            battery = sample.data.battery if sample.data is not None else None
+            result["bluetooth"] = {"rssi": sample.rssi, "battery": battery, "model": sample.model}
+            result["hints"] = diagnose.govee_hints(sample.rssi, battery) + result["hints"]
     elif sensor.kind in INPUT_KINDS:
         data = ctx.inputs.diagnostics(sensor.name) or {
             "reads": 0,
