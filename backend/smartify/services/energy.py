@@ -60,6 +60,18 @@ class DeviceState:
     stale: bool
 
 
+# Energy in and out of the battery. Each history row is one minute: / 60 gives Ah and Wh.
+_ENERGY_SUMS = (
+    "SUM(CASE WHEN battery_current > 0 THEN battery_current END) / 60.0, "
+    "-SUM(CASE WHEN battery_current < 0 THEN battery_current END) / 60.0, "
+    "SUM(CASE WHEN battery_current > 0 "
+    "THEN battery_current * battery_voltage END) / 60.0, "
+    "-SUM(CASE WHEN battery_current < 0 "
+    "THEN battery_current * battery_voltage END) / 60.0, "
+    "SUM(solar_power) / 60.0, "
+)
+
+
 class EnergyService:
     def __init__(
         self,
@@ -233,3 +245,104 @@ class EnergyService:
                 (since,),
             ).fetchall()
         return [{k: row[k] for k in row.keys() if k != "id"} for row in rows]
+
+    # --- history for the Energy page --------------------------------------------------
+
+    def series(self, start: int, end: int, step: int) -> list[list[float | None]]:
+        """Per ``step`` seconds: [t, soc avg, min, max, voltage avg, min, max,
+        current avg, min, max, solar avg, max, alternator A avg, inverter W avg, max]."""
+        with transaction(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT (created_at / ?) * ? AS t, "
+                "AVG(battery_soc), MIN(battery_soc), MAX(battery_soc), "
+                "AVG(battery_voltage), MIN(battery_voltage), MAX(battery_voltage), "
+                "AVG(battery_current), MIN(battery_current), MAX(battery_current), "
+                "AVG(solar_power), MAX(solar_power), "
+                "AVG(dcdc_output_current), "
+                "AVG(ac_out_power), MAX(ac_out_power) "
+                "FROM energy_samples WHERE created_at >= ? AND created_at < ? "
+                "GROUP BY t ORDER BY t",
+                (step, step, start, end),
+            ).fetchall()
+        return [
+            [row[0], *(None if v is None else round(v, 3) for v in tuple(row)[1:])] for row in rows
+        ]
+
+    def stats(self, start: int, end: int) -> dict:
+        """Exact figures for a time range: extremes with their time and energy in and out.
+
+        Each history row is the average of one minute, so a row counts 1/60 hour.
+        """
+        where = "created_at >= ? AND created_at < ?"
+        args = (start, end)
+        with transaction(self._db_path) as conn:
+            totals = conn.execute(
+                "SELECT COUNT(*), "
+                + _ENERGY_SUMS
+                + "SUM(dcdc_output_current * battery_voltage) / 60.0, SUM(ac_out_power) / 60.0, "
+                "AVG(battery_soc), AVG(battery_voltage), AVG(battery_current) "
+                f"FROM energy_samples WHERE {where}",
+                args,
+            ).fetchone()
+
+            def extreme(column: str, order: str) -> dict | None:
+                row = conn.execute(
+                    f"SELECT {column}, created_at FROM energy_samples WHERE {where} "
+                    f"AND {column} IS NOT NULL ORDER BY {column} {order}, created_at DESC LIMIT 1",
+                    args,
+                ).fetchone()
+                return {"value": round(row[0], 3), "at": row[1]} if row else None
+
+            metrics = {
+                column: {"min": extreme(column, "ASC"), "max": extreme(column, "DESC")}
+                for column in (
+                    "battery_soc",
+                    "battery_voltage",
+                    "battery_current",
+                    "solar_power",
+                    "ac_out_power",
+                )
+            }
+        r = [None if v is None else round(v, 2) for v in tuple(totals)]
+        for column, avg in (
+            ("battery_soc", r[8]),
+            ("battery_voltage", r[9]),
+            ("battery_current", r[10]),
+        ):
+            metrics[column]["avg"] = avg
+        return {
+            "minutes": r[0] or 0,
+            "ah_in": r[1],
+            "ah_out": r[2],
+            "wh_in": r[3],
+            "wh_out": r[4],
+            "solar_wh": r[5],
+            "alternator_wh": r[6],
+            "inverter_wh": r[7],
+            "metrics": metrics,
+        }
+
+    def daily(self, days: int, now: float | None = None) -> list[dict]:
+        """Energy per local day, newest last."""
+        since = int((now if now is not None else self._clock()) - days * 86400)
+        with transaction(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT date(created_at, 'unixepoch', 'localtime') AS day, COUNT(*), "
+                + _ENERGY_SUMS
+                + "MAX(solar_yield_today), "
+                "SUM(dcdc_output_current * battery_voltage) / 60.0, SUM(ac_out_power) / 60.0, "
+                "MIN(battery_soc), MAX(battery_soc), MIN(battery_voltage) "
+                "FROM energy_samples WHERE created_at >= ? GROUP BY day ORDER BY day",
+                (since,),
+            ).fetchall()
+        keys = (
+            "day", "minutes", "ah_in", "ah_out", "wh_in", "wh_out", "solar_wh", "solar_yield_wh",
+            "alternator_wh", "inverter_wh", "soc_min", "soc_max", "voltage_min",
+        )  # fmt: skip
+        return [
+            {
+                k: (v if k == "day" or v is None else round(v, 2))
+                for k, v in zip(keys, tuple(row), strict=True)
+            }
+            for row in rows
+        ]

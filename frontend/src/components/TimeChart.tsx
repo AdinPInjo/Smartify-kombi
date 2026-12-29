@@ -19,7 +19,7 @@ export interface TimeSeries {
   points: TimePoint[];
 }
 
-const MARGIN = { top: 10, right: 14, bottom: 26, left: 46 };
+const MARGIN = { top: 20, right: 14, bottom: 26, left: 46 };
 const MINUTE = 60;
 const HOUR = 3600;
 const DAY = 86400;
@@ -90,6 +90,8 @@ export function TimeChart({
   label,
   showBand = true,
   dim = false,
+  zero = false,
+  domain,
   onZoom,
 }: {
   series: TimeSeries[];
@@ -104,6 +106,10 @@ export function TimeChart({
   showBand?: boolean;
   /** Data is reloading: keep the frame, fade it. */
   dim?: boolean;
+  /** Always show 0 on the y axis, with a stronger baseline (charge vs discharge). */
+  zero?: boolean;
+  /** Fixed y range limits; null keeps that side automatic. */
+  domain?: [number | null, number | null];
   onZoom?: (start: number, end: number) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -132,16 +138,23 @@ export function TimeChart({
         if (showBand && p.lo != null) values.push(p.lo);
         if (showBand && p.hi != null) values.push(p.hi);
       }
+    if (zero) values.push(0);
     if (values.length === 0) return { lo: 0, hi: 1, yTicks: [] as number[] };
     let min = Math.min(...values);
     let max = Math.max(...values);
+    if (domain?.[0] != null) min = Math.max(min, domain[0]);
+    if (domain?.[1] != null) max = Math.min(max, domain[1]);
     if (max - min < 1) {
       min -= 0.5;
       max += 0.5;
     }
     const ticks = niceTicks(min, max, Math.max(3, Math.floor((height - MARGIN.top - MARGIN.bottom) / 42)));
-    return { lo: Math.min(min, ticks[0]), hi: Math.max(max, ticks[ticks.length - 1]), yTicks: ticks };
-  }, [series, showBand, height]);
+    let low = Math.min(min, ticks[0]);
+    let high = Math.max(max, ticks[ticks.length - 1]);
+    if (domain?.[0] != null) low = Math.max(low, domain[0]);
+    if (domain?.[1] != null) high = Math.min(high, domain[1]);
+    return { lo: low, hi: high, yTicks: ticks.filter((t) => t >= low - 1e-9 && t <= high + 1e-9) };
+  }, [series, showBand, height, zero, domain]);
 
   const x = (t: number) => MARGIN.left + ((t - start) / (end - start || 1)) * plotW;
   const y = (v: number) => MARGIN.top + (1 - (v - lo) / (hi - lo || 1)) * plotH;
@@ -253,9 +266,12 @@ export function TimeChart({
             </text>
           </g>
         ))}
-        <text x={MARGIN.left - 8} y={MARGIN.top - 2} textAnchor="end" className="tc-tick tc-unit">
+        <text x={MARGIN.left - 8} y={9} textAnchor="end" className="tc-tick tc-unit">
           {unit}
         </text>
+        {zero && lo < 0 && hi > 0 && (
+          <line x1={MARGIN.left} x2={MARGIN.left + plotW} y1={y(0)} y2={y(0)} className="tc-axis" />
+        )}
         {/* x axis */}
         <line x1={MARGIN.left} x2={MARGIN.left + plotW} y1={MARGIN.top + plotH} y2={MARGIN.top + plotH} className="tc-axis" />
         {xTicks.map((t) => {

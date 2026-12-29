@@ -23,6 +23,17 @@ def _since(hours: int) -> int:
     return int(time.time()) - hours * 3600
 
 
+def _range(start: int | None, end: int | None) -> tuple[int, int]:
+    now = int(time.time())
+    end = min(end or now, now + 60)
+    start = start if start is not None else end - 24 * 3600
+    if end - start < 600:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "the range is under 10 minutes")
+    if end - start > 400 * 86400:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "the range is over 400 days")
+    return start, end
+
+
 # --- climate -----------------------------------------------------------------
 
 
@@ -44,13 +55,7 @@ def climate_series(
     Default: the last 24 hours. Each point is [t, temp avg, min, max, humidity avg, min, max]
     over ``step`` seconds, plus exact stats for the whole range per sensor.
     """
-    now = int(time.time())
-    end = min(end or now, now + 60)
-    start = start if start is not None else end - 24 * 3600
-    if end - start < 600:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "the range is under 10 minutes")
-    if end - start > 400 * 86400:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "the range is over 400 days")
+    start, end = _range(start, end)
     step = history_step(end - start, points)
     return {
         "start": start,
@@ -179,6 +184,32 @@ def energy(ctx: Ctx, _: User) -> dict:
 @router.get("/energy/forecast")
 def energy_forecast(ctx: Ctx, _: User) -> dict:
     return ctx.alerts.forecast().as_dict()
+
+
+@router.get("/energy/series")
+def energy_series(
+    ctx: Ctx,
+    _: User,
+    start: int | None = Query(None, ge=0),
+    end: int | None = Query(None, ge=0),
+    points: int = Query(600, ge=50, le=2000),
+) -> dict:
+    """Battery, solar, alternator and inverter between ``start`` and ``end``, downsampled."""
+    start, end = _range(start, end)
+    step = history_step(end - start, points)
+    return {
+        "start": start,
+        "end": end,
+        "step": step,
+        "points": ctx.energy.series(start, end, step),
+        "stats": ctx.energy.stats(start, end),
+    }
+
+
+@router.get("/energy/daily")
+def energy_daily(ctx: Ctx, _: User, days: int = Query(30, ge=1, le=400)) -> dict:
+    """Energy in and out per day (local time of the Pi)."""
+    return {"days": ctx.energy.daily(days)}
 
 
 @router.get("/energy/history")

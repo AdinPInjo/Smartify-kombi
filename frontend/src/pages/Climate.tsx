@@ -3,7 +3,7 @@
 // temperature / humidity / dew point / absolute humidity) with exact figures for
 // the visible range, and the weather where the van is.
 
-import { ChevronLeft, ChevronRight, Droplets, RotateCcw, Wind } from "lucide-react";
+import { Droplets, Wind } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -13,6 +13,7 @@ import type { ClimateSnapshot } from "@/api/types";
 import { HeaterCards, useHeaters } from "@/components/Heater";
 import { PageHeader } from "@/components/PageHeader";
 import { TimeChart, type TimeSeries } from "@/components/TimeChart";
+import { CHART_HINT, RangeCaption, RangeToolbar, useTimeRange, when } from "@/components/TimeRange";
 import { Card, Num, Segmented, Skeleton } from "@/components/ui";
 import { WeatherCard } from "@/components/WeatherCard";
 import { cabinAndOutside, isOutside, neverRead } from "@/lib/cabin";
@@ -88,18 +89,6 @@ const METRICS: { value: Metric; label: string; unit: string; digits: number; nee
   { value: "humidity", label: "Humidity", unit: "%", digits: 0, needsHumidity: true, band: true },
   { value: "dew", label: "Dew point", unit: "°C", digits: 1, needsHumidity: true, band: false },
   { value: "absolute", label: "Abs. humidity", unit: "g/m³", digits: 1, needsHumidity: true, band: false },
-];
-
-const HOUR = 3600;
-const DAY = 86400;
-const RANGES = [
-  { value: String(HOUR), label: "1 h" },
-  { value: String(6 * HOUR), label: "6 h" },
-  { value: String(DAY), label: "24 h" },
-  { value: String(3 * DAY), label: "3 d" },
-  { value: String(7 * DAY), label: "7 d" },
-  { value: String(30 * DAY), label: "30 d" },
-  { value: String(90 * DAY), label: "90 d" },
 ];
 
 /** One fixed color per sensor, by its place in the Sensors tab (never by rank). */
@@ -274,36 +263,15 @@ function NowTiles({ sensors }: { sensors: ClimateSnapshot[] }) {
 
 // --- history -------------------------------------------------------------------------------
 
-interface Range {
-  span: number;
-  /** null: the window ends now and follows the clock. */
-  end: number | null;
-}
-
-function rangeText(start: number, end: number): string {
-  const opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
-  return `${new Date(start * 1000).toLocaleString([], opts)} → ${new Date(end * 1000).toLocaleString([], opts)}`;
-}
-
-function when(at: number, span: number): string {
-  const d = new Date(at * 1000);
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return span <= DAY ? time : `${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${time}`;
-}
-
 function History({ sensors }: { sensors: ClimateSnapshot[] }) {
-  const [range, setRange] = useState<Range>({ span: DAY, end: null });
+  const tr = useTimeRange();
   const [metric, setMetric] = useState<Metric>("temperature");
   const [hidden, setHidden] = useState<Set<string>>(() => new Set(sensors.filter(neverRead).map((s) => s.sensor)));
   const [band, setBand] = useState(true);
-
   const history = useQuery({
-    queryKey: ["climate", "series", range.span, range.end ?? "live"],
-    queryFn: () => {
-      const end = range.end ?? Math.floor(Date.now() / 1000);
-      return api.get<SeriesResponse>(`/climate/series?start=${end - range.span}&end=${end}&points=600`);
-    },
-    refetchInterval: range.end === null ? 60_000 : false,
+    queryKey: ["climate", "series", ...tr.key],
+    queryFn: () => api.get<SeriesResponse>(`/climate/series?${tr.query()}&points=600`),
+    refetchInterval: tr.live ? 60_000 : false,
     placeholderData: keepPreviousData,
   });
   const data = history.data;
@@ -320,14 +288,6 @@ function History({ sensors }: { sensors: ClimateSnapshot[] }) {
       points: h.points.map((p) => ({ t: p[0], ...value(p, metric) })),
     }));
 
-  const now = Math.floor(Date.now() / 1000);
-  const base = range.end ?? data?.end ?? now;
-  const pan = (direction: -1 | 1) => {
-    const end = base + direction * range.span;
-    setRange({ span: range.span, end: end >= now - 60 ? null : end });
-  };
-  const zoom = (start: number, end: number) => setRange({ span: end - start, end: end >= now - 120 ? null : end });
-  const preset = range.end === null && RANGES.some((r) => Number(r.value) === range.span) ? String(range.span) : null;
   const toggle = (name: string) => {
     const next = new Set(hidden);
     if (next.has(name)) next.delete(name);
@@ -337,22 +297,7 @@ function History({ sensors }: { sensors: ClimateSnapshot[] }) {
 
   return (
     <Card label="History">
-      <div className="history-toolbar">
-        <Segmented label="Time range" options={RANGES} value={preset} onChange={(v) => setRange({ span: Number(v), end: null })} />
-        <span className="row" style={{ gap: 4 }}>
-          <button type="button" className="btn small ghost icon-btn" aria-label="Earlier" title="Earlier" onClick={() => pan(-1)}>
-            <ChevronLeft size={18} aria-hidden="true" />
-          </button>
-          <button type="button" className="btn small ghost icon-btn" aria-label="Later" title="Later" disabled={range.end === null} onClick={() => pan(1)}>
-            <ChevronRight size={18} aria-hidden="true" />
-          </button>
-          {(range.end !== null || !preset) && (
-            <button type="button" className="btn small ghost" onClick={() => setRange({ span: DAY, end: null })}>
-              <RotateCcw size={14} aria-hidden="true" /> Now
-            </button>
-          )}
-        </span>
-      </div>
+      <RangeToolbar tr={tr} current={data} />
       <div className="history-toolbar">
         <Segmented label="What to show" options={METRICS.map((m) => ({ value: m.value, label: m.label }))} value={metric} onChange={setMetric} />
         {info.band && (data?.step ?? 60) > 60 && (
@@ -361,12 +306,7 @@ function History({ sensors }: { sensors: ClimateSnapshot[] }) {
           </label>
         )}
       </div>
-      {data && (
-        <span className="history-range">
-          {rangeText(data.start, data.end)} · {data.step === 60 ? "every minute" : `${duration(data.step)} averages`}
-          {range.end === null ? " · live" : ""}
-        </span>
-      )}
+      <RangeCaption current={data} live={tr.live} />
 
       <div className="legend-toggles" role="group" aria-label="Sensors in the chart">
         {(data?.sensors ?? []).map((h) => {
@@ -402,15 +342,12 @@ function History({ sensors }: { sensors: ClimateSnapshot[] }) {
           height={300}
           showBand={info.band && band}
           dim={history.isPlaceholderData}
-          onZoom={zoom}
+          onZoom={tr.zoom}
         />
       ) : (
         <Skeleton height={300} />
       )}
-      <span className="tiny faint">
-        Hover or touch for the values at that moment · drag across the chart to zoom in · ‹ › step back and forth · arrow keys
-        move through time (Shift: 10 steps).
-      </span>
+      <span className="tiny faint">{CHART_HINT}</span>
 
       {data && <StatsTable data={data} metric={metric} order={order} available={available} />}
     </Card>
