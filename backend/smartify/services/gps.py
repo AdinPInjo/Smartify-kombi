@@ -55,6 +55,92 @@ _MIN_SATELLITES = 4
 
 Status = Literal["disabled", "no_device", "no_fix", "ok"]
 
+# Drives (trips) found in the stored track
+_DRIVE_STOP_SECONDS = 300  # standing this long (or no point for this long) ends a drive
+_DRIVE_MIN_KM = 0.3
+_CLIMB_HYSTERESIS_M = 5.0  # GPS altitude noise: count climbs only past this
+
+
+def split_drives(rows: list[tuple]) -> list[dict]:
+    """Drives in stored fixes ``(created_at, lat, lon, speed_kmh, altitude_m)``, oldest first.
+
+    A drive starts at the first fix with speed and ends once the van has stood
+    (or recorded nothing) for ``_DRIVE_STOP_SECONDS``.
+    """
+    drives: list[dict] = []
+    current: list[tuple] = []
+    last_moving: int | None = None
+
+    def close() -> None:
+        moving = [r for r in current if (r[3] or 0) >= _MOVING_SPEED_KMH]
+        if not moving:
+            return
+        end = current.index(moving[-1]) + 1
+        points = current[: min(end + 1, len(current))]  # include the first point standing
+        km = 0.0
+        climb = descent = 0.0
+        ref_alt: float | None = None
+        for a, b in zip(points, points[1:], strict=False):
+            meters = distance_m(a[1], a[2], b[1], b[2])
+            if meters / max(b[0] - a[0], 1) * 3.6 <= _MAX_PLAUSIBLE_KMH:
+                km += meters / 1000
+        for r in points:
+            if r[4] is None:
+                continue
+            if ref_alt is None:
+                ref_alt = r[4]
+            elif r[4] - ref_alt >= _CLIMB_HYSTERESIS_M:
+                climb += r[4] - ref_alt
+                ref_alt = r[4]
+            elif ref_alt - r[4] >= _CLIMB_HYSTERESIS_M:
+                descent += ref_alt - r[4]
+                ref_alt = r[4]
+        if km < _DRIVE_MIN_KM:
+            return
+        start, finish = points[0], points[-1]
+        seconds = max(finish[0] - start[0], 1)
+        altitudes = [r[4] for r in points if r[4] is not None]
+        drives.append(
+            {
+                "start": start[0],
+                "end": finish[0],
+                "seconds": seconds,
+                "km": round(km, 2),
+                "avg_kmh": round(km / seconds * 3600, 1),
+                "max_kmh": round(max(r[3] or 0 for r in points), 1),
+                "from": [start[1], start[2]],
+                "to": [finish[1], finish[2]],
+                "alt_min": round(min(altitudes), 1) if altitudes else None,
+                "alt_max": round(max(altitudes), 1) if altitudes else None,
+                "climb_m": round(climb),
+                "descent_m": round(descent),
+                "points": len(points),
+            }
+        )
+
+    for row in rows:
+        moving = (row[3] or 0) >= _MOVING_SPEED_KMH
+        if last_moving is not None:
+            if row[0] - current[-1][0] >= _DRIVE_STOP_SECONDS:  # nothing recorded for a while
+                close()
+                current, last_moving = [], None
+            elif not moving and row[0] - last_moving >= _DRIVE_STOP_SECONDS:  # stood long enough
+                current.append(row)
+                close()
+                current, last_moving = [row], None
+                continue
+        if moving:
+            if last_moving is None and current and row[0] - current[-1][0] >= _DRIVE_STOP_SECONDS:
+                current = []  # the last standing point is too old to be the start
+            current.append(row)
+            last_moving = row[0]
+        elif last_moving is None:
+            current = [row]  # the latest standing point: where the next drive starts
+        else:
+            current.append(row)
+    close()
+    return drives
+
 
 def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Great-circle distance (haversine) in metres."""
@@ -302,3 +388,24 @@ class GpsService:
         with transaction(self._db_path) as conn:
             total = conn.execute("SELECT COALESCE(SUM(distance_km), 0) FROM gps_distance_daily")
             return round(total.fetchone()[0], 2)
+
+    def drives(self, start: int, end: int) -> list[dict]:
+        """Drives between ``start`` and ``end``, newest first."""
+        with transaction(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT created_at, lat, lon, speed_kmh, altitude_m FROM gps_fixes "
+                "WHERE created_at >= ? AND created_at < ? ORDER BY created_at",
+                (start, end),
+            ).fetchall()
+        return split_drives([tuple(r) for r in rows])[::-1]
+
+    def series(self, start: int, end: int, step: int) -> list[list[float | None]]:
+        """Per ``step`` seconds: [t, speed avg, speed max, altitude avg, min, max]."""
+        with transaction(self._db_path) as conn:
+            rows = conn.execute(
+                "SELECT (created_at / ?) * ? AS t, AVG(speed_kmh), MAX(speed_kmh), "
+                "AVG(altitude_m), MIN(altitude_m), MAX(altitude_m) FROM gps_fixes "
+                "WHERE created_at >= ? AND created_at < ? GROUP BY t ORDER BY t",
+                (step, step, start, end),
+            ).fetchall()
+        return [[r[0], *(None if v is None else round(v, 1) for v in tuple(r)[1:])] for r in rows]

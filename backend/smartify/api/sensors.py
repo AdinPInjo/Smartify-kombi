@@ -146,6 +146,38 @@ def gps_track(ctx: Ctx, _: User, hours: int = Hours) -> dict:
     return {"points": ctx.gps.track(_since(hours))}
 
 
+@router.get("/gps/drives")
+def gps_drives(
+    ctx: Ctx,
+    _: User,
+    start: int | None = Query(None, ge=0),
+    end: int | None = Query(None, ge=0),
+    points: int = Query(600, ge=50, le=2000),
+) -> dict:
+    """Drives found in the track, plus a speed and altitude profile, for a time range."""
+    start, end = _range(start, end)
+    step = history_step(end - start, points)
+    drives = ctx.gps.drives(start, end)
+    moving = sum(d["seconds"] for d in drives)
+    km = sum(d["km"] for d in drives)
+    return {
+        "start": start,
+        "end": end,
+        "step": step,
+        "points": ctx.gps.series(start, end, step),
+        "drives": drives,
+        "totals": {
+            "drives": len(drives),
+            "km": round(km, 1),
+            "seconds": moving,
+            "avg_kmh": round(km / moving * 3600, 1) if moving else None,
+            "max_kmh": max((d["max_kmh"] for d in drives), default=None),
+            "climb_m": sum(d["climb_m"] for d in drives),
+            "descent_m": sum(d["descent_m"] for d in drives),
+        },
+    }
+
+
 @router.get("/gps/archive")
 def gps_archive_list(ctx: Ctx, _: User) -> dict:
     return {"files": list_archives(ctx.settings.data_dir)}

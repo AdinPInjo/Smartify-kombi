@@ -169,7 +169,7 @@ export function TimeChart({
         let band = "";
         let run: TimePoint[] = [];
         const flush = () => {
-          if (showBand && run.length > 1 && run.some((p) => p.lo != null && p.hi != null && p.hi - p.lo > 0.05)) {
+          if (showBand && run.length > 1 && run.some((p) => (p.hi ?? p.v!) - (p.lo ?? p.v!) > 0.05)) {
             const top = run.map((p, i) => `${i ? "L" : "M"}${x(p.t + half).toFixed(1)} ${y(p.hi ?? p.v!).toFixed(1)}`).join(" ");
             const bottom = [...run].reverse().map((p) => `L${x(p.t + half).toFixed(1)} ${y(p.lo ?? p.v!).toFixed(1)}`).join(" ");
             band += `${top} ${bottom} Z `;
@@ -359,6 +359,7 @@ export function TimeChart({
                   {fmt(p.lo)}…{fmt(p.hi)}
                 </span>
               )}
+              {p.lo == null && p.hi != null && p.hi - p.v! >= 0.1 && <span className="tc-tooltip-range mono">max {fmt(p.hi)}</span>}
             </div>
           ))}
         </div>
