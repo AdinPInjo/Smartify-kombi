@@ -7,6 +7,35 @@ Each section is shown in the dashboard under Settings → Updates, so write it f
 the people using the van. A release needs a `## X.Y.Z - YYYY-MM-DD` section here
 (see docs/releasing.md).
 
+## 0.15.0 - 2026-12-29
+
+### Added
+- Energy: an interactive history like Climate's, for battery %, voltage, current, power,
+  solar, alternator and inverter. Hover or touch for values, drag to zoom, step back and
+  forth, 1 hour to 90 days. Under it, exact figures for the visible range: lowest and
+  highest (with when), average, Ah and Wh charged and used, net, and the energy from
+  solar, the alternator and the inverter.
+- Energy per day: bars of what went into and out of the battery (Wh or Ah), or of solar,
+  alternator and inverter, for 14 to 90 days, with a table per day (charge range, lowest
+  voltage). The battery card shows today's totals.
+- Map: every drive is found automatically, with distance, driving time, average and top
+  speed, altitude range and metres climbed and descended. A speed and altitude profile
+  for any time range; "Show" zooms in on one drive. Distance per day as bars with the
+  last 7 and 30 days.
+- Switches: a Usage card on each switch: how long it was on and how often, the longest
+  run, how much was by you, a rule or a schedule, a timeline of every on period and
+  hours on per day.
+- System: the Pi now records its health every 5 minutes. A chart of CPU temperature,
+  load, memory, free disk and database size, and a power supply card that shows when
+  the Pi saw under-voltage or throttling (a weak 5 V supply can corrupt the SD card).
+- Overview: a status strip with every key number, and real 24-hour charts on the cabin
+  and battery cards (and on the tablet panel) with the low, the high and the trend.
+
+### Fixed
+- The forecast chart on the Energy page has axes and a tooltip.
+- Charging tiles no longer overflow on phones.
+- Diesel heaters were set up at start only when Bluetooth sensors were available.
+
 ## 0.14.0 - 2026-12-29
 
 ### Changed
