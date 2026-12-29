@@ -9,10 +9,10 @@ import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { useClimate, useWeather } from "@/api/hooks";
-import type { ClimateSnapshot } from "@/api/types";
+import type { ClimateSeries as SeriesResponse, ClimateSlot as Point, ClimateSnapshot, SensorHistory } from "@/api/types";
 import { HeaterCards, useHeaters } from "@/components/Heater";
 import { PageHeader } from "@/components/PageHeader";
-import { TimeChart, type TimeSeries } from "@/components/TimeChart";
+import { seriesColor, TimeChart, type TimeSeries } from "@/components/TimeChart";
 import { CHART_HINT, RangeCaption, RangeToolbar, useTimeRange, when } from "@/components/TimeRange";
 import { Card, Num, Segmented, Skeleton } from "@/components/ui";
 import { WeatherCard } from "@/components/WeatherCard";
@@ -47,41 +47,6 @@ function condensationHint(inside: ClimateSnapshot | undefined, outsideC: number 
 
 // --- history data --------------------------------------------------------------------------
 
-type Point = [number, number | null, number | null, number | null, number | null, number | null, number | null];
-
-interface Extreme {
-  value: number;
-  at: number;
-}
-
-interface MetricStats {
-  min: Extreme | null;
-  max: Extreme | null;
-  avg: number | null;
-  trend_per_hour: number | null;
-}
-
-interface SensorHistory {
-  sensor: string;
-  points: Point[];
-  stats: {
-    samples: number;
-    failed: number;
-    coverage: number;
-    first: { temperature_c: number | null; humidity: number | null; at: number } | null;
-    last: { temperature_c: number | null; humidity: number | null; at: number } | null;
-    temperature: MetricStats;
-    humidity: MetricStats | null;
-  };
-}
-
-interface SeriesResponse {
-  start: number;
-  end: number;
-  step: number;
-  sensors: SensorHistory[];
-}
-
 type Metric = "temperature" | "humidity" | "dew" | "absolute";
 
 const METRICS: { value: Metric; label: string; unit: string; digits: number; needsHumidity: boolean; band: boolean }[] = [
@@ -92,7 +57,6 @@ const METRICS: { value: Metric; label: string; unit: string; digits: number; nee
 ];
 
 /** One fixed color per sensor, by its place in the Sensors tab (never by rank). */
-const seriesColor = (index: number) => `var(--series-${(index % 8) + 1})`;
 
 function value(point: Point, metric: Metric): { v: number | null; lo: number | null; hi: number | null } {
   const [, t, tLo, tHi, h, hLo, hHi] = point;

@@ -2,17 +2,18 @@ import { Car, LayoutGrid, SunMedium, Tablet, Zap } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   useClimate,
-  useClimateHistory,
   useDistance,
   useEnergy,
   useGps,
   useRelays,
+  useSystem,
   useTrack,
   useWater,
   useWeather,
 } from "@/api/hooks";
+import { BatteryTrend, CabinTrend } from "@/components/Trends";
 import { DashGrid } from "@/components/DashGrid";
-import { batteryColor, LineChart, RingGauge, Tank } from "@/components/instruments";
+import { batteryColor, RingGauge, Tank } from "@/components/instruments";
 import { PageHeader } from "@/components/PageHeader";
 import { RelayControl } from "@/components/RelayControl";
 import { HeaterCards } from "@/components/Heater";
@@ -81,6 +82,7 @@ export function Overview() {
           )
         }
       />
+      {!editing && <StatusStrip />}
       <DashGrid
         layout={layout}
         save={save}
@@ -133,8 +135,6 @@ function ClimateCard({ tall }: { tall: boolean }) {
   const climate = useClimate();
   const weather = useWeather();
   const { inside, outside } = cabinAndOutside(climate.data);
-  const history = useClimateHistory(inside?.sensor, 6);
-  const points = history.data ?? [];
   const tomorrow = weather.data?.forecast?.[1];
   if (climate.isPending) return <Card label="Cabin"><Skeleton height={160} /></Card>;
   if (!inside) return <Card label="Cabin"><p className="muted">No temperature sensors configured.</p></Card>;
@@ -163,13 +163,7 @@ function ClimateCard({ tall }: { tall: boolean }) {
           {inside.status === "warming_up" ? "Sensor warming up…" : `Sensor not responding${inside.last_error ? `: ${inside.last_error}` : ""}`}
         </div>
       )}
-      <LineChart
-        label="Inside temperature, last 6 hours"
-        unit="°C"
-        height={tall ? 200 : 48}
-        times={points.map((p) => p.created_at)}
-        series={[{ label: "Inside", values: points.map((p) => p.temperature_c), color: "var(--accent)", fill: true }]}
-      />
+      <CabinTrend sensors={climate.data ?? []} inside={inside} outside={outside} height={tall ? 220 : 110} />
       <div className="row-between small muted divider">
         <span>
           {weather.data?.available
@@ -217,6 +211,7 @@ function BatteryCard() {
           className={(battery?.current ?? 0) < 0 ? "c-alert" : "c-ok"}
         />
       </div>
+      {energy.data?.available && <BatteryTrend height={96} />}
     </Card>
   );
 }
@@ -254,7 +249,7 @@ function ChargingCard() {
   const driving = e.dcdc?.charge_state && e.dcdc.charge_state !== "off";
   return (
     <Card label="Charging" action={<Link to="/energy" className="small">Energy ›</Link>}>
-      <div className="grid-3">
+      <div className="grid-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(96px, 1fr))" }}>
         <div className={`tile ${(e.solar?.power ?? 0) > 0 ? "highlight" : ""}`}>
           <SunMedium size={20} color="var(--solar)" aria-hidden="true" />
           <Num value={fmt(e.solar?.power ?? null, 0)} unit="W" size="m" />
@@ -320,5 +315,73 @@ function TodayDistance() {
     <span className="small muted">
       Today {fmt(km, 1)} km · total {fmt(distance?.total_km ?? null, 0)} km
     </span>
+  );
+}
+
+/** Every key number on one line, each a link to its page. */
+function StatusStrip() {
+  const climate = useClimate();
+  const energy = useEnergy();
+  const water = useWater();
+  const relays = useRelays();
+  const system = useSystem();
+  const gps = useGps();
+  const { inside, outside } = cabinAndOutside(climate.data);
+  const e = energy.data;
+  const on = (relays.data ?? []).filter((r) => r.state === "on");
+  const s = system.data;
+  const piBad = (s?.throttled?.now.length ?? 0) > 0 || (s?.cpu_temperature_c ?? 0) > 75;
+  const fix = gps.data?.fix;
+  return (
+    <nav className="status-strip" aria-label="Status">
+      {inside && (
+        <Link to="/climate" className="chip">
+          <span className="muted">Cabin</span> <strong>{fmt(inside.temperature_c)}°</strong>
+          {inside.humidity != null && <span className="muted">{fmt(inside.humidity, 0)} %</span>}
+        </Link>
+      )}
+      {outside?.temperature_c != null && (
+        <Link to="/climate" className="chip">
+          <span className="muted">Outside</span> <strong>{fmt(outside.temperature_c)}°</strong>
+        </Link>
+      )}
+      {e?.available && (
+        <Link to="/energy" className="chip">
+          <span className={`dot ${(e.battery.soc ?? 100) < 20 ? "bad" : "ok"}`} />
+          <span className="muted">Battery</span> <strong>{fmt(e.battery.soc, 0)} %</strong>
+          <span className="muted">{signed(e.battery.power, 0)} W</span>
+        </Link>
+      )}
+      {e?.solar && (
+        <Link to="/energy" className="chip">
+          <span className="muted">Solar</span> <strong>{fmt(e.solar.power, 0)} W</strong>
+        </Link>
+      )}
+      {water.data?.level_percent != null && (
+        <Link to="/energy#water" className="chip">
+          <span className="muted">Water</span> <strong>{water.data.level_percent} %</strong>
+        </Link>
+      )}
+      {(relays.data?.length ?? 0) > 0 && (
+        <Link to="/switches" className="chip">
+          {on.length > 0 && <span className="dot ok" />}
+          <strong>{on.length ? on.map((r) => r.label || r.name).join(", ") : "All switches off"}</strong>
+          {on.length > 0 && <span className="muted">on</span>}
+        </Link>
+      )}
+      {fix && (
+        <Link to="/map" className="chip">
+          <span className="muted">{gps.data?.parked ? "Parked" : (fix.speed_kmh ?? 0) >= 3 ? `${Math.round(fix.speed_kmh ?? 0)} km/h` : "Standing"}</span>
+          <strong>{fix.satellites ?? "–"}</strong> <span className="muted">sats</span>
+        </Link>
+      )}
+      {s && (
+        <Link to="/system" className={`chip ${piBad ? "c-danger" : ""}`}>
+          <span className={`dot ${piBad ? "bad" : s.throttled?.since_boot.length ? "warn" : "ok"}`} />
+          <span className="muted">Pi</span> <strong>{fmt(s.cpu_temperature_c, 0)} °C</strong>
+          {piBad && s.throttled?.now.length ? <span>{s.throttled.now.includes("under_voltage") ? "low voltage" : "throttled"}</span> : null}
+        </Link>
+      )}
+    </nav>
   );
 }

@@ -6,7 +6,6 @@ import { useEffect } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   useClimate,
-  useClimateHistory,
   useEnergy,
   useGps,
   useRelays,
@@ -16,7 +15,8 @@ import {
   useWeather,
   useWifi,
 } from "@/api/hooks";
-import { batteryColor, LevelBar, LineChart, RingGauge, Topo } from "@/components/instruments";
+import { batteryColor, LevelBar, RingGauge, Topo } from "@/components/instruments";
+import { BatteryTrend, CabinTrend } from "@/components/Trends";
 import { DashGrid } from "@/components/DashGrid";
 import { RelayControl } from "@/components/RelayControl";
 import { HeaterCards } from "@/components/Heater";
@@ -219,6 +219,7 @@ function BatteryColumn() {
           <span className="tiny muted">watts</span>
         </div>
       </div>
+      {e?.available && <BatteryTrend height={90} />}
       {e?.available && (
         <div className="stack" style={{ marginTop: "auto" }}>
           {e.solar && (
@@ -254,9 +255,6 @@ function SourceRow({ icon, name, value, detail, active }: { icon: React.ReactNod
 function CabinCard() {
   const climate = useClimate();
   const { inside, outside } = cabinAndOutside(climate.data);
-  const history = useClimateHistory(inside?.sensor, 24);
-  const outsideHistory = useClimateHistory(outside?.sensor, 24);
-  const points = history.data ?? [];
   return (
     <section className="card" style={{ flex: 1 }}>
       <span className="label">Cabin{inside ? ` · ${inside.sensor}` : ""}</span>
@@ -280,21 +278,11 @@ function CabinCard() {
           </div>
         </div>
       </div>
-      <div style={{ marginTop: "auto" }}>
-        <LineChart
-          label="Temperatures over the last 24 hours"
-          unit="°C"
-          height={110}
-          times={points.map((p) => p.created_at)}
-          series={[
-            { label: "Inside", values: points.map((p) => p.temperature_c), color: "var(--accent)", fill: true },
-            ...(outsideHistory.data && outsideHistory.data.length === points.length
-              ? [{ label: "Outside", values: outsideHistory.data.map((p) => p.temperature_c), color: "var(--faint)", dashed: true }]
-              : []),
-          ]}
-        />
-        <div className="row-between tiny muted"><span>−24 h</span><span>now</span></div>
-      </div>
+      {inside && (
+        <div style={{ marginTop: "auto" }}>
+          <CabinTrend sensors={climate.data ?? []} inside={inside} outside={outside} height={130} />
+        </div>
+      )}
     </section>
   );
 }

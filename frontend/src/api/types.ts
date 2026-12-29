@@ -435,3 +435,41 @@ export interface VictronDevicesResponse {
   error: string | null;
   devices: VictronConfigured[];
 }
+
+// --- climate history (GET /climate/series) ---
+
+/** Climate history slot: [t, temp avg, min, max, humidity avg, min, max]. */
+export type ClimateSlot = [number, number | null, number | null, number | null, number | null, number | null, number | null];
+
+export interface Extreme {
+  value: number;
+  at: number;
+}
+
+export interface MetricStats {
+  min: Extreme | null;
+  max: Extreme | null;
+  avg: number | null;
+  trend_per_hour: number | null;
+}
+
+export interface SensorHistory {
+  sensor: string;
+  points: ClimateSlot[];
+  stats: {
+    samples: number;
+    failed: number;
+    coverage: number;
+    first: { temperature_c: number | null; humidity: number | null; at: number } | null;
+    last: { temperature_c: number | null; humidity: number | null; at: number } | null;
+    temperature: MetricStats;
+    humidity: MetricStats | null;
+  };
+}
+
+export interface ClimateSeries {
+  start: number;
+  end: number;
+  step: number;
+  sensors: SensorHistory[];
+}

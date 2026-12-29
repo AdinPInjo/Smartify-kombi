@@ -964,3 +964,11 @@ button.pin:hover { border-color: var(--line-strong); color: var(--text); }
 .figure strong { font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sticky-head thead th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* Trend lines under small charts (Overview, Panel) */
+.trend-line { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
+.legend-inline { display: inline-flex; gap: 10px; margin-left: auto; }
+.legend-inline i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; vertical-align: middle; }
+/* Overview status strip */
+.status-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.status-strip .chip { gap: 6px; }
+.status-strip .chip strong { font-variant-numeric: tabular-nums; }

@@ -40,7 +40,7 @@ function niceTicks(lo: number, hi: number, count = 5): number[] {
 const tzOffset = (t: number) => -new Date(t * 1000).getTimezoneOffset() * 60;
 
 function timeTicks(t0: number, t1: number, width: number): { ticks: number[]; step: number } {
-  const wanted = Math.max(2, Math.floor(width / 90));
+  const wanted = Math.max(1, Math.floor(width / 90));
   const step = TICK_STEPS.find((s) => (t1 - t0) / s <= wanted) ?? TICK_STEPS[TICK_STEPS.length - 1];
   const ticks: number[] = [];
   const offset = tzOffset(t0);
@@ -79,6 +79,9 @@ function pointAt(points: TimePoint[], t: number, step: number): TimePoint | null
   return null;
 }
 
+/** One fixed color per entity (sensor order), never by rank. */
+export const seriesColor = (index: number) => `var(--series-${(index % 8) + 1})`;
+
 export function TimeChart({
   series,
   start,
@@ -92,6 +95,7 @@ export function TimeChart({
   dim = false,
   zero = false,
   domain,
+  fixed = false,
   onZoom,
 }: {
   series: TimeSeries[];
@@ -110,6 +114,8 @@ export function TimeChart({
   zero?: boolean;
   /** Fixed y range limits; null keeps that side automatic. */
   domain?: [number | null, number | null];
+  /** Always show the whole ``domain`` (e.g. 0–100 % on small trend charts). */
+  fixed?: boolean;
   onZoom?: (start: number, end: number) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -121,7 +127,7 @@ export function TimeChart({
   useEffect(() => {
     const el = box.current;
     if (!el) return;
-    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(240, Math.round(entry.contentRect.width))));
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.max(140, Math.round(entry.contentRect.width))));
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
@@ -142,19 +148,19 @@ export function TimeChart({
     if (values.length === 0) return { lo: 0, hi: 1, yTicks: [] as number[] };
     let min = Math.min(...values);
     let max = Math.max(...values);
-    if (domain?.[0] != null) min = Math.max(min, domain[0]);
-    if (domain?.[1] != null) max = Math.min(max, domain[1]);
+    if (domain?.[0] != null) min = fixed ? domain[0] : Math.max(min, domain[0]);
+    if (domain?.[1] != null) max = fixed ? domain[1] : Math.min(max, domain[1]);
     if (max - min < 1) {
       min -= 0.5;
       max += 0.5;
     }
-    const ticks = niceTicks(min, max, Math.max(3, Math.floor((height - MARGIN.top - MARGIN.bottom) / 42)));
+    const ticks = niceTicks(min, max, height - MARGIN.top - MARGIN.bottom < 50 ? 2 : Math.max(3, Math.floor((height - MARGIN.top - MARGIN.bottom) / 42)));
     let low = Math.min(min, ticks[0]);
     let high = Math.max(max, ticks[ticks.length - 1]);
     if (domain?.[0] != null) low = Math.max(low, domain[0]);
     if (domain?.[1] != null) high = Math.min(high, domain[1]);
     return { lo: low, hi: high, yTicks: ticks.filter((t) => t >= low - 1e-9 && t <= high + 1e-9) };
-  }, [series, showBand, height, zero, domain]);
+  }, [series, showBand, height, zero, domain, fixed]);
 
   const x = (t: number) => MARGIN.left + ((t - start) / (end - start || 1)) * plotW;
   const y = (v: number) => MARGIN.top + (1 - (v - lo) / (hi - lo || 1)) * plotH;
