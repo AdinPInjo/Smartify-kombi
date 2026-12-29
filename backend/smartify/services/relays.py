@@ -143,6 +143,32 @@ _SELECT = (
 )
 
 
+def on_intervals(
+    initial: str | None, events: list[tuple[int, str, str, str | None]], start: int, end: int
+) -> list[dict]:
+    """Periods a switch was on between ``start`` and ``end``.
+
+    ``initial`` is the state at ``start``; ``events`` are ``(at, new_state, source,
+    reason)`` inside the range, oldest first. An open period is cut at ``end``.
+    """
+    periods: list[dict] = []
+    on_since: int | None = start if initial == "on" else None
+    on_source, on_reason = (None, None)
+    for at, state, source, reason in events:
+        if state == "on" and on_since is None:
+            on_since, on_source, on_reason = at, source, reason
+        elif state != "on" and on_since is not None:
+            periods.append(
+                {"on": on_since, "off": at, "source": on_source, "reason": on_reason, "open": False}
+            )
+            on_since = None
+    if on_since is not None and on_since < end:
+        periods.append(
+            {"on": on_since, "off": end, "source": on_source, "reason": on_reason, "open": True}
+        )
+    return periods
+
+
 def _minutes(seconds: int) -> str:
     return f"{seconds // 60} min {seconds % 60} s" if seconds >= 60 else f"{seconds} s"
 
@@ -214,6 +240,39 @@ class RelayService:
         return [dict(row) for row in rows]
 
     # --- settings --------------------------------------------------------
+
+    def usage(self, relay_id: str, start: int, end: int) -> dict[str, Any]:
+        """On-time, switch count and the on periods of one switch in a time range."""
+        self.get(relay_id)  # 404 for unknown switches
+        end = min(end, int(self._clock()))
+        with transaction(self._db_path) as conn:
+            before = conn.execute(
+                "SELECT new_state FROM relay_events WHERE relay_id = ? AND created_at < ? "
+                "ORDER BY created_at DESC, id DESC LIMIT 1",
+                (relay_id, start),
+            ).fetchone()
+            rows = conn.execute(
+                "SELECT created_at, new_state, source, reason FROM relay_events "
+                "WHERE relay_id = ? AND created_at >= ? AND created_at < ? ORDER BY created_at, id",
+                (relay_id, start, end),
+            ).fetchall()
+        periods = on_intervals(before[0] if before else None, [tuple(r) for r in rows], start, end)
+        on_seconds = sum(p["off"] - p["on"] for p in periods)
+        by_source: dict[str, int] = {}
+        for p in periods:
+            key = p["source"] or "before"
+            by_source[key] = by_source.get(key, 0) + p["off"] - p["on"]
+        span = max(end - start, 1)
+        return {
+            "start": start,
+            "end": end,
+            "on_seconds": on_seconds,
+            "duty_pct": round(on_seconds / span * 100, 1),
+            "switched_on": sum(1 for r in rows if r[1] == "on"),
+            "longest_on_seconds": max((p["off"] - p["on"] for p in periods), default=0),
+            "by_source": by_source,
+            "periods": periods,
+        }
 
     def create(
         self,

@@ -19,6 +19,7 @@ _HISTORY_TABLES = (
     "weather_samples",
     "energy_samples",
     "relay_events",
+    "system_samples",
 )
 BACKUPS_KEPT = 3
 

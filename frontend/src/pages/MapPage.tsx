@@ -7,6 +7,7 @@ import { OnlyOnVan } from "@/components/RemoteBanner";
 import { PageHeader } from "@/components/PageHeader";
 import { TrackMap } from "@/components/TrackMap";
 import { TrackScrubber, pointAt } from "@/components/TrackScrubber";
+import { Figure } from "@/components/Figure";
 import { DayBars } from "@/components/DayBars";
 import { TimeChart } from "@/components/TimeChart";
 import { CHART_HINT, DAY, RangeCaption, RangeToolbar, useTimeRange, when as atTime } from "@/components/TimeRange";
@@ -347,15 +348,6 @@ function Drives() {
   );
 }
 
-function Figure({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="figure">
-      <span className="tiny muted">{label}</span>
-      <strong className="mono">{value}</strong>
-      {sub && <span className="tiny faint">{sub}</span>}
-    </div>
-  );
-}
 
 function localDay(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

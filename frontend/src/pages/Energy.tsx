@@ -9,6 +9,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { useEnergy, useEnergyForecast, useWater } from "@/api/hooks";
 import type { EnergyDevice, EnergyForecast } from "@/api/types";
+import { Figure } from "@/components/Figure";
 import { DayBars, type DayStack } from "@/components/DayBars";
 import { batteryColor, RingGauge } from "@/components/instruments";
 import { PageHeader } from "@/components/PageHeader";
@@ -344,15 +345,6 @@ function EnergyHistory() {
   );
 }
 
-function Figure({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="figure">
-      <span className="tiny muted">{label}</span>
-      <strong className="mono">{value}</strong>
-      {sub && <span className="tiny faint">{sub}</span>}
-    </div>
-  );
-}
 
 const DAY_RANGES = [
   { value: "14", label: "14 days" },

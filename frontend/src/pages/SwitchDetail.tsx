@@ -1,4 +1,10 @@
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api } from "@/api/client";
+import { DayBars } from "@/components/DayBars";
+import { Figure } from "@/components/Figure";
+import { OnTimeline, onPerDay, type OnPeriod } from "@/components/OnTimeline";
+import { DAY, RangeToolbar, useTimeRange } from "@/components/TimeRange";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useClimate, useMode, useDeleteRelay, useDeleteRule, useRelay, useRelayEvents, useRules, useSaveRule, useUpdateRelay } from "@/api/hooks";
 import type { Relay, Rule } from "@/api/types";
@@ -36,6 +42,7 @@ export function SwitchDetail() {
         <div className="stack" style={{ gap: "var(--gap)" }}>
           <RelayControl relay={r} large link={false} />
           <Rules relay={r} />
+          <Usage relay={r} />
         </div>
         <div className="stack" style={{ gap: "var(--gap)" }}>
           <RelaySettings relay={r} />
@@ -287,6 +294,69 @@ function Events({ relay }: { relay: Relay }) {
           </tbody>
         </table>
       </div>
+    </Card>
+  );
+}
+
+interface Usage {
+  start: number;
+  end: number;
+  on_seconds: number;
+  duty_pct: number;
+  switched_on: number;
+  longest_on_seconds: number;
+  by_source: Record<string, number>;
+  periods: OnPeriod[];
+}
+
+/** How much the switch was on: figures, a timeline of every on period and hours per day. */
+function Usage({ relay }: { relay: Relay }) {
+  const tr = useTimeRange(7 * DAY);
+  const usage = useQuery({
+    queryKey: ["relays", relay.id, "usage", ...tr.key, relay.state],
+    queryFn: () => api.get<Usage>(`/relays/${relay.id}/usage?${tr.query()}`),
+    refetchInterval: tr.live ? 60_000 : false,
+    placeholderData: keepPreviousData,
+  });
+  const u = usage.data;
+  const span = u ? u.end - u.start : 0;
+  const perDay = u && span > DAY ? onPerDay(u.periods, u.start, u.end) : null;
+  const sources = u ? Object.entries(u.by_source).sort((a, b) => b[1] - a[1]) : [];
+  return (
+    <Card label="Usage">
+      <RangeToolbar tr={tr} current={u ? { ...u, step: 60 } : undefined} defaultSpan={7 * DAY} />
+      {u ? (
+        <>
+          <div className="figure-grid">
+            <Figure label="On for" value={duration(u.on_seconds) || "0 min"} sub={`${u.duty_pct} % of the time`} />
+            <Figure label="Switched on" value={`${u.switched_on}×`} />
+            <Figure label="Longest on" value={u.longest_on_seconds ? duration(u.longest_on_seconds) : "–"} />
+            <Figure
+              label="Average on"
+              value={u.periods.length ? duration(Math.round(u.on_seconds / u.periods.length)) : "–"}
+              sub="per period"
+            />
+            {sources.map(([source, seconds]) => (
+              <Figure key={source} label={source === "before" ? "On before range" : `By ${humanize(source)}`} value={duration(seconds)} />
+            ))}
+          </div>
+          <OnTimeline start={u.start} end={u.end} periods={u.periods} />
+          {perDay && u.on_seconds > 0 && (
+            <DayBars
+              label="Hours on per day"
+              days={perDay.days}
+              stacks={[{ id: "on", label: "on", color: "var(--series-2)", direction: 1, values: perDay.seconds.map((s) => s / 3600) }]}
+              unit="h"
+              digits={1}
+              height={160}
+            />
+          )}
+          {u.periods.length === 0 && <span className="small muted">Off for this whole range.</span>}
+        </>
+      ) : (
+        <Skeleton height={120} />
+      )}
+      <span className="tiny faint">From the switch's event log: every change by you, a rule, a schedule, the remote dashboard or a restart.</span>
     </Card>
   );
 }

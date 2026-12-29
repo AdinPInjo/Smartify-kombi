@@ -1,5 +1,13 @@
+// System: the Raspberry Pi now and over time (temperature, load, memory, disk,
+// power supply flags), background tasks and the live log.
+
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { api } from "@/api/client";
 import { useLogs, useMode, useSystem } from "@/api/hooks";
+import { Figure } from "@/components/Figure";
+import { TimeChart } from "@/components/TimeChart";
+import { CHART_HINT, DAY, RangeCaption, RangeToolbar, useTimeRange } from "@/components/TimeRange";
 import { OnlyOnVan } from "@/components/RemoteBanner";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, Num, Segmented, Skeleton } from "@/components/ui";
@@ -42,7 +50,22 @@ export function System() {
               <span className="tiny muted">Database</span>
               <Num value={bytes(s.database_bytes)} size="m" />
             </div>
+            {s.memory_used_pct != null && (
+              <div className="tile">
+                <span className="tiny muted">Memory used</span>
+                <Num value={fmt(s.memory_used_pct, 0)} unit="%" size="m" />
+              </div>
+            )}
+            {s.load_average != null && (
+              <div className="tile">
+                <span className="tiny muted">Load (1 min)</span>
+                <Num value={fmt(s.load_average, 2)} size="m" className={s.load_average > 4 ? "c-danger" : ""} />
+                <span className="tiny muted">4 cores</span>
+              </div>
+            )}
           </div>
+          {s.throttled && <PowerCard t={s.throttled} />}
+          <HealthHistory />
           {s.cloud && (
             <Card label="Remote dashboard">
               <div className="row">
@@ -102,5 +125,126 @@ export function System() {
       </Card>
       )}
     </main>
+  );
+}
+
+const FLAG_TEXT: Record<string, string> = {
+  under_voltage: "Under-voltage",
+  frequency_capped: "CPU speed capped",
+  throttled: "Throttled",
+  temperature_limit: "Temperature limit",
+};
+
+/** The firmware's own power and heat flags: the best early warning for a weak 5 V supply. */
+function PowerCard({ t }: { t: { raw: string; now: string[]; since_boot: string[] } }) {
+  const bad = t.now.length > 0;
+  const past = t.since_boot.length > 0;
+  return (
+    <Card label="Power supply & heat" highlight={bad} action={<span className="tiny faint mono">{t.raw}</span>}>
+      <div className="row">
+        <span className={`dot ${bad ? "bad" : past ? "warn" : "ok"}`} />
+        <strong>
+          {bad ? `Now: ${t.now.map((f) => FLAG_TEXT[f] ?? f).join(", ")}` : past ? "OK now, but not since boot" : "No problems since boot"}
+        </strong>
+      </div>
+      {past && (
+        <span className="small muted">
+          Since boot: {t.since_boot.map((f) => FLAG_TEXT[f] ?? f).join(", ")}.{" "}
+          {t.since_boot.includes("under_voltage")
+            ? "The 5 V supply dipped below 4.63 V: use a stronger converter or a shorter, thicker cable. Under-voltage can corrupt the SD card."
+            : "The Pi got hot and slowed down: give it air or a heatsink."}
+        </span>
+      )}
+    </Card>
+  );
+}
+
+type HealthMetric = "temp" | "load" | "memory" | "disk" | "database";
+
+const HEALTH: { value: HealthMetric; label: string; unit: string; digits: number; idx: [number, number | null, number | null]; scale?: number; color: string }[] = [
+  { value: "temp", label: "CPU °C", unit: "°C", digits: 1, idx: [1, 2, 3], color: "var(--series-2)" },
+  { value: "load", label: "Load", unit: "", digits: 2, idx: [4, null, 5], color: "var(--series-1)" },
+  { value: "memory", label: "Memory", unit: "%", digits: 0, idx: [6, null, 7], color: "var(--series-7)" },
+  { value: "disk", label: "Free disk", unit: "GB", digits: 2, idx: [8, null, null], scale: 1e9, color: "var(--series-3)" },
+  { value: "database", label: "Database", unit: "MB", digits: 1, idx: [9, null, null], scale: 1e6, color: "var(--series-4)" },
+];
+
+interface HealthSeries {
+  start: number;
+  end: number;
+  step: number;
+  points: (number | null)[][];
+  events: { at: number; flags: string[] }[];
+}
+
+function HealthHistory() {
+  const tr = useTimeRange(DAY);
+  const [metric, setMetric] = useState<HealthMetric>("temp");
+  const query = useQuery({
+    queryKey: ["system", "series", ...tr.key],
+    queryFn: () => api.get<HealthSeries>(`/system/series?${tr.query()}&points=600`),
+    refetchInterval: tr.live ? 5 * 60_000 : false,
+    placeholderData: keepPreviousData,
+  });
+  const data = query.data;
+  const m = HEALTH.find((h) => h.value === metric)!;
+  const scale = m.scale ?? 1;
+  const at = (p: (number | null)[], i: number | null) => (i === null || p[i] == null ? null : (p[i] as number) / scale);
+  const points = (data?.points ?? []).map((p) => ({ t: p[0] as number, v: at(p, m.idx[0]), lo: at(p, m.idx[1]), hi: at(p, m.idx[2]) }));
+  const values = points.map((p) => p.v).filter((v): v is number => v != null);
+  const highs = points.map((p) => p.hi ?? p.v).filter((v): v is number => v != null);
+  const events = data?.events ?? [];
+  const f = (v: number | null) => (v == null ? "–" : `${fmt(v, m.digits)}${m.unit ? ` ${m.unit}` : ""}`);
+
+  return (
+    <Card label="Pi history">
+      <RangeToolbar tr={tr} current={data} />
+      <div className="history-toolbar">
+        <Segmented label="What to show" options={HEALTH.map((h) => ({ value: h.value, label: h.label }))} value={metric} onChange={setMetric} />
+      </div>
+      <RangeCaption current={data} live={tr.live} />
+      {data && points.length === 0 ? (
+        <p className="small muted" style={{ margin: 0 }}>
+          Nothing recorded in this range yet. The Pi writes its health down every 5 minutes.
+        </p>
+      ) : data ? (
+        <TimeChart
+          label={`${m.label} history`}
+          series={[{ id: m.value, label: m.label, color: m.color, points }]}
+          start={data.start}
+          end={data.end}
+          step={data.step}
+          unit={m.unit}
+          digits={m.digits}
+          height={220}
+          showBand
+          dim={query.isPlaceholderData}
+          onZoom={tr.zoom}
+        />
+      ) : (
+        <Skeleton height={220} />
+      )}
+      {values.length > 0 && (
+        <div className="figure-grid">
+          <Figure label="Latest" value={f(values[values.length - 1])} />
+          <Figure label="Lowest" value={f(Math.min(...values))} />
+          <Figure label="Highest" value={f(Math.max(...highs))} />
+          <Figure label="Average" value={f(values.reduce((a, b) => a + b, 0) / values.length)} />
+          <Figure
+            label="Power / heat events"
+            value={String(events.length)}
+            sub={events.length ? `last ${ago(events[events.length - 1].at)}` : "none in this range"}
+            className={events.length ? "c-danger" : ""}
+          />
+        </div>
+      )}
+      {events.length > 0 && (
+        <span className="small c-danger">
+          {[...new Set(events.flatMap((e) => e.flags))].map((x) => FLAG_TEXT[x] ?? x).join(", ")} seen in {events.length} of the
+          5-minute checks.
+        </span>
+      )}
+      <span className="tiny faint">{CHART_HINT}</span>
+    </Card>
   );
 }

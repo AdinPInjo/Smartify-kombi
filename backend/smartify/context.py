@@ -35,6 +35,7 @@ from smartify.services.rules import RuleService
 from smartify.services.scenes import SceneService
 from smartify.services.sensors import INPUT_KINDS, RESTART_KINDS, SensorStore
 from smartify.services.snapshot import build_state
+from smartify.services.system_health import SystemHealth, throttled
 from smartify.services.trips import TripService
 from smartify.services.updates import UpdateService
 from smartify.services.victron_setup import VictronDevices
@@ -68,6 +69,7 @@ class AppContext:
     heaters: HeaterService = field(init=False)
     inputs: InputService = field(init=False)
     debug: DebugMode = field(init=False)
+    system: SystemHealth = field(init=False)
     sensor_store: SensorStore = field(init=False)
     boot_sensors: str = field(init=False, default="")
     """GPS and water sender settings at start: a change needs a restart."""
@@ -147,6 +149,12 @@ class AppContext:
         ctx.boot_sensors = _restart_signature(configs)
         ctx.inputs = InputService(notifications)
         ctx.debug = DebugMode(db, logs, settings.log_level)
+        ctx.system = SystemHealth(
+            db,
+            settings.data_dir,
+            settings.db_filename,
+            read_throttled=(lambda: None) if settings.hardware == "mock" else throttled,
+        )
         ctx.apply_inputs(configs)
         ctx.heaters = HeaterService(db, hardware.heaters)
         ctx.scenes = SceneService(db, ctx.relays, ctx.heaters)
@@ -171,9 +179,9 @@ class AppContext:
             self.hardware.victron.start(self.energy.on_reading)
         if self.hardware.heaters is not None:
             self.hardware.heaters.start()
+            self.heaters.apply()
         if self.hardware.govee is not None:
             self.hardware.govee.start()
-            self.heaters.apply()
         s = self.settings
         self.workers = [
             Worker("climate", s.sensor_interval_seconds, self.climate.sample),
@@ -186,6 +194,7 @@ class AppContext:
             Worker("inputs", 1, self.inputs.poll),
             Worker("debug", 60, self.debug.apply),
             Worker("updates", 300, self.updates.tick),
+            Worker("system", 300, self.system.sample),
         ]
         if self.gps.enabled:
             self.workers.append(Worker("gps", 1, self.gps.poll))

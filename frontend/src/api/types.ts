@@ -381,6 +381,9 @@ export interface SystemStatus {
   server_time: number;
   cpu_temperature_c: number | null;
   load_average: number | null;
+  memory_used_pct?: number | null;
+  /** Raspberry Pi firmware flags: what is happening now and what happened since boot. */
+  throttled?: { raw: string; now: string[]; since_boot: string[] } | null;
   disk_free_bytes: number;
   disk_total_bytes: number;
   database_bytes: number;

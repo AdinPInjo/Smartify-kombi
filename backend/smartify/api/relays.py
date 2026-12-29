@@ -6,7 +6,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Query, status
 from pydantic import BaseModel, Field
 
-from smartify.api.deps import Ctx, User
+from smartify.api.deps import Ctx, User, time_range
 from smartify.services.relays import Relay
 from smartify.services.rules import Rule
 
@@ -137,6 +137,19 @@ def set_auto(relay_id: str, ctx: Ctx, _: User) -> dict:
 @router.get("/relays/{relay_id}/events")
 def relay_events(relay_id: str, ctx: Ctx, _: User, limit: int = Query(50, ge=1, le=500)) -> dict:
     return {"events": ctx.relays.events(relay_id, limit)}
+
+
+@router.get("/relays/{relay_id}/usage")
+def relay_usage(
+    relay_id: str,
+    ctx: Ctx,
+    _: User,
+    start: int | None = Query(None, ge=0),
+    end: int | None = Query(None, ge=0),
+) -> dict:
+    """How long the switch was on in a range, how often, why, and every on period."""
+    start, end = time_range(start, end)
+    return ctx.relays.usage(relay_id, start, end)
 
 
 # --- rules -------------------------------------------------------------------
