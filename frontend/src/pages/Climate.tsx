@@ -215,6 +215,7 @@ function NowTiles({ sensors }: { sensors: ClimateSnapshot[] }) {
                     {dew != null ? `dew point ${fmt(dew, 1)} °C · ` : ""}
                     {s.status === "ready" ? `updated ${ago(s.last_good_at)}` : s.status === "warming_up" ? "starting…" : `silent since ${ago(s.last_good_at)}`}
                   </span>
+                  {s.wireless && <WirelessLine w={s.wireless} />}
                 </>
               )}
             </div>
@@ -222,6 +223,42 @@ function NowTiles({ sensors }: { sensors: ClimateSnapshot[] }) {
         })}
       </div>
     </Card>
+  );
+}
+
+/** Battery and signal of a Bluetooth sensor; low battery from 20 % (an alert is sent too). */
+function WirelessLine({ w }: { w: NonNullable<ClimateSnapshot["wireless"]> }) {
+  const low = w.battery != null && w.battery <= 20;
+  const bars = w.rssi == null ? 0 : w.rssi >= -60 ? 3 : w.rssi >= -75 ? 2 : 1;
+  const signal = ["no signal", "weak", "ok", "strong"][bars];
+  return (
+    <span className="wireless-line tiny">
+      <span className={low ? "c-danger" : "muted"} title="Sensor battery">
+        <BatteryIcon percent={w.battery} /> {w.battery != null ? `${w.battery} %` : "–"}
+        {low && " · replace soon"}
+      </span>
+      <span className="muted" title={w.rssi != null ? `${w.rssi} dBm` : "Not heard"}>
+        <span className="signal-bars" aria-hidden="true">
+          {[1, 2, 3].map((b) => (
+            <i key={b} className={b <= bars ? "on" : ""} style={{ height: 3 + b * 3 }} />
+          ))}
+        </span>{" "}
+        {signal}
+        {w.rssi != null ? ` ${w.rssi} dBm` : ""}
+      </span>
+    </span>
+  );
+}
+
+function BatteryIcon({ percent }: { percent: number | null }) {
+  const fill = Math.max(0, Math.min(100, percent ?? 0));
+  const color = percent == null ? "var(--faint)" : percent <= 20 ? "var(--danger)" : "currentColor";
+  return (
+    <svg width="16" height="9" viewBox="0 0 16 9" aria-hidden="true" style={{ verticalAlign: "-1px" }}>
+      <rect x="0.5" y="0.5" width="13" height="8" rx="1.5" fill="none" stroke="currentColor" opacity="0.7" />
+      <rect x="14" y="3" width="1.5" height="3" rx="0.5" fill="currentColor" opacity="0.7" />
+      <rect x="2" y="2" width={(10 * fill) / 100} height="5" rx="0.5" fill={color} />
+    </svg>
   );
 }
 

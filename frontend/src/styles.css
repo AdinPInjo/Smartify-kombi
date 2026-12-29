@@ -972,3 +972,8 @@ button.pin:hover { border-color: var(--line-strong); color: var(--text); }
 .status-strip { display: flex; flex-wrap: wrap; gap: 6px; }
 .status-strip .chip { gap: 6px; }
 .status-strip .chip strong { font-variant-numeric: tabular-nums; }
+/* Bluetooth sensor battery and signal on the climate tiles */
+.wireless-line { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; }
+.signal-bars { display: inline-flex; align-items: flex-end; gap: 1px; height: 12px; vertical-align: -1px; }
+.signal-bars i { width: 3px; border-radius: 1px; background: var(--line); }
+.signal-bars i.on { background: currentColor; }

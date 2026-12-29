@@ -118,6 +118,8 @@ export interface ClimateSnapshot {
   sample_count: number;
   last_good_at: number | null;
   last_error: string | null;
+  /** Bluetooth sensors only: battery %, signal (dBm), model, when last heard. */
+  wireless?: { battery: number | null; rssi: number | null; model: string | null; seen_at: number | null } | null;
 }
 
 export interface ClimatePoint {

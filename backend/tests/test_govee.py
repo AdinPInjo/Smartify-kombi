@@ -97,3 +97,39 @@ def test_add_govee_sensors_in_the_dashboard(client, ctx):
     assert taken.status_code == 409
     assert renamed.json()["config"]["mac"] == mac  # still the same sensor
     assert "porch" in ctx.climate.sensor_names and "cabin" not in ctx.climate.sensor_names
+
+
+def test_battery_on_climate_and_low_battery_alert(client, ctx, monkeypatch):
+    from smartify.hardware.mock import MockGovee
+
+    client.post(
+        "/api/sensors",
+        json={"name": "cabin", "kind": "govee", "config": {"mac": "A4:C1:38:00:31:5E"}},
+    )
+    wireless = ctx.wireless()["cabin"]
+    assert wireless["battery"] == 88 and wireless["model"] == "H5110" and wireless["rssi"] < 0
+
+    # Battery runs down: the alert fires after the confirm time, and clears from 25 %.
+    sent = []
+    monkeypatch.setattr(ctx.notifications, "notify", lambda key, title, *a, **k: sent.append(title))
+    alerts = ctx.alerts
+    clock = [1_000_000.0]
+    monkeypatch.setattr(alerts, "_clock", lambda: clock[0])
+    settings = ctx.notifications.settings()
+
+    def battery(percent):
+        name, offset, humid, _ = MockGovee.DEVICES["A4:C1:38:00:31:5E"]
+        monkeypatch.setitem(MockGovee.DEVICES, "A4:C1:38:00:31:5E", (name, offset, humid, percent))
+
+    battery(18)
+    alerts._faults(settings)
+    clock[0] += 400
+    alerts._faults(settings)
+    assert "Sensor 'cabin' battery low" in sent
+    assert alerts.is_active("sensor_battery:cabin")
+    battery(22)  # between the thresholds: stays active
+    alerts._faults(settings)
+    assert alerts.is_active("sensor_battery:cabin")
+    battery(30)
+    alerts._faults(settings)
+    assert not alerts.is_active("sensor_battery:cabin")

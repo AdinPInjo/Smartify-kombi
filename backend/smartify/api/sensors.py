@@ -28,7 +28,12 @@ def _since(hours: int) -> int:
 
 @router.get("/climate")
 def climate(ctx: Ctx, _: User) -> dict:
-    return {"sensors": [asdict(s) for s in ctx.climate.snapshots()]}
+    wireless = ctx.wireless()
+    return {
+        "sensors": [
+            {**asdict(s), "wireless": wireless.get(s.sensor)} for s in ctx.climate.snapshots()
+        ]
+    }
 
 
 @router.get("/climate/series")

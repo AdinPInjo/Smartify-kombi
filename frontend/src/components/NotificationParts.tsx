@@ -292,7 +292,7 @@ export function AlertGroups({ settings, includeTheft = true }: { settings: Notif
       <Group icon={<Wrench size={16} aria-hidden="true" />} title="System">
         <AlertRow
           label="Something stopped working"
-          description="A temperature sensor, the GPS or a Victron device stops reporting."
+          description="A temperature sensor, the GPS or a Victron device stops reporting, or a Bluetooth sensor battery drops to 20 %."
           enabled={a.sensor_fault.enabled}
           onToggle={toggle("sensor_fault")}
         />

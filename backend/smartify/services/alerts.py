@@ -43,6 +43,7 @@ _FORECAST_EVERY = 1800
 _FROST_FROM_HOUR = 16  # the frost warning goes out in the late afternoon / evening
 _FROST_UNTIL_HOUR = 23
 _ENERGY_ALERT_GAP = 12 * 3600
+LOW_SENSOR_BATTERY = 20  # percent, Bluetooth climate sensors
 
 
 @dataclass
@@ -316,6 +317,24 @@ class AlertService:
                 f"No reading from the {snap.sensor} temperature sensor"
                 + (f": {snap.last_error}" if snap.last_error else ".")
                 + " Rules that use it switch their relay off.",
+                settings,
+                confirm=_FAULT_CONFIRM_SECONDS,
+            )
+        for name, info in self._ctx.wireless().items():
+            battery = info["battery"]
+            self._level(
+                f"sensor_battery:{name}",
+                # Hysteresis: on at 20 % or below, off again only from 25 %.
+                None
+                if battery is None
+                else True
+                if battery <= LOW_SENSOR_BATTERY
+                else False
+                if battery >= LOW_SENSOR_BATTERY + 5
+                else None,
+                f"Sensor '{name}' battery low",
+                f"The {name} Bluetooth sensor is at {battery} %. Replace its battery soon "
+                "(it stops reporting when empty).",
                 settings,
                 confirm=_FAULT_CONFIRM_SECONDS,
             )

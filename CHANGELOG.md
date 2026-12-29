@@ -7,6 +7,13 @@ Each section is shown in the dashboard under Settings → Updates, so write it f
 the people using the van. A release needs a `## X.Y.Z - YYYY-MM-DD` section here
 (see docs/releasing.md).
 
+## 0.15.1 - 2026-12-29
+
+### Added
+- Bluetooth sensors show their battery level and signal strength on the Climate page.
+- A notification when a Bluetooth sensor battery drops to 20 % (part of the "Something
+  stopped working" alert), so you can replace it before the sensor goes silent.
+
 ## 0.15.0 - 2026-12-29
 
 ### Added

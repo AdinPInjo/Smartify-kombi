@@ -306,6 +306,24 @@ class AppContext:
         if self.hardware.gps is not None:
             self.hardware.gps.close()
 
+    def wireless(self) -> dict[str, dict[str, Any]]:
+        """Bluetooth climate sensors by name: battery %, signal, model, when last heard."""
+        govee = self.hardware.govee
+        if govee is None:
+            return {}
+        result: dict[str, dict[str, Any]] = {}
+        for sensor in self.sensor_store.all():
+            if sensor.kind != "govee":
+                continue
+            sample = govee.latest(sensor.config.get("mac", ""))
+            result[sensor.name] = {
+                "battery": sample.data.battery if sample and sample.data else None,
+                "rssi": sample.rssi if sample else None,
+                "model": sample.model if sample else sensor.config.get("model"),
+                "seen_at": int(sample.seen_at) if sample else None,
+            }
+        return result
+
     def _flush_history(self) -> None:
         self.climate.flush_minute()
         self.water.flush_minute()
